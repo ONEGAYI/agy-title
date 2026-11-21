@@ -1,0 +1,15 @@
+{
+  "name": "agv-title",
+  "displayName": "AGV Title",
+  "version": "0.1.0",
+  "description": "每轮对话结束后在后台用独立轻量模型自动维护 Antigravity 会话标题（「类别 emoji + 对象｜目标」），支持预览、锁定、暂停与用量统计。",
+  "author": {
+    "name": "SUIAN"
+  },
+  "suggestedPrompts": [
+    "预览这个话题的新标题",
+    "固定这个话题的标题",
+    "暂停自动命名",
+    "检查 agv-title 运行状态与用量"
+  ]
+}

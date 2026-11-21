@@ -1,0 +1,11 @@
+{
+  "agv-title": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "py -3 -X utf8 scripts/agv_title.py hook",
+        "timeout": 10
+      }
+    ]
+  }
+}
