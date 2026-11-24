@@ -19,7 +19,7 @@ Antigravity 与 Codex 的宿主机制不同，本移植版在以下三点做了�
 
 1. **非阻塞异步后台执行**：Antigravity 的 `hooks.json` 目前仅支持同步 `command` Hook（无原生的 `async: true`）。`agv-title` 的 `hook` 入口在校验事件后，立即派生**脱离终端的后台 Worker 进程**并向宿主返回 `{}`，不会阻塞下一轮对话。
 2. **独立模型调用方式**：Antigravity 的 `agentapi new-conversation` 会在侧边栏创建真实会话且无 `--ephemeral` / `--output-schema` 参数。为避免污染会话列表，本插件默认通过纯标准库 HTTP 客户端直接调用 **Gemini API**（默认 `gemini-2.5-flash-lite`，读取 `GEMINI_API_KEY` / `GOOGLE_API_KEY`），也支持切换为任意 **OpenAI 兼容 API**。
-3. **标题写入与侧边栏刷新限制**：Codex 提供官方 `thread/name/set` RPC；Antigravity 目前**尚无公开的外部改名 RPC**。因此 `agv-title` 会原子更新 `~/.gemini/antigravity/conversation_summaries.db` 中的 `title`、`raw_summary`（无损更新 protobuf 标题字段）及 `conversations_fts` 全文索引。**限制**：若 Antigravity 客户端正在运行，侧边栏可能仍缓存内存中的旧标题，需刷新/重启后显示，或在会话继续写入时被宿主内存态覆盖。
+3. **标题写入与宿主内存覆盖限制（当前阻塞点）**：Codex 提供官方 `thread/name/set` RPC；Antigravity 目前**尚无公开的外部改名 RPC / CLI**（`agentapi` 仅提供 `get-conversation-metadata`、`new-conversation`、`send-message`）。实机验证表明，直接修改 `~/.gemini/antigravity/conversation_summaries.db` 不会刷新运行中的侧边栏，且在下一轮对话触发时会被运行中的 Language Server 内存态与 `agyhub_summaries_proto.pb` 回写覆盖。因此，在 Antigravity 官方开放会话改名接口前，自动改名无法对活跃会话持久化生效。
 
 ## 快速安装与使用
 
