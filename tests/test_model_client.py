@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 from pathlib import Path
@@ -7,9 +8,11 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+from agy_adapter import EPHEMERAL_MARKER, EPHEMERAL_WORKER_TAG  # noqa: E402
 import model_client  # noqa: E402
 from usage_ledger import usage_report, usage_scope  # noqa: E402
 
@@ -28,8 +31,230 @@ class _FakeHTTPResponse:
         return False
 
 
+class _FakeRPC:
+    def __init__(self, agy_home: Path, reply_text: str, *, fail_parse: bool = False):
+        self.agy_home = agy_home
+        self.reply_text = reply_text
+        self.fail_parse = fail_parse
+        self.created: list[dict] = []
+        self.deleted: list[str] = []
+        self.polls = 0
+        self.temp_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    def create_conversation(self, prompt: str, *, model: str = "flash_lite", title: str = "", tags=None, project_id=None, timeout=10.0):
+        self.created.append({"prompt": prompt, "model": model, "title": title, "tags": tags})
+        t_path = self.agy_home / "brain" / self.temp_id / ".system_generated" / "logs" / "transcript_full.jsonl"
+        t_path.parent.mkdir(parents=True, exist_ok=True)
+        t_path.write_text(
+            json.dumps(
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "input_tokens": 500,
+                    "output_tokens": 20,
+                    "content": "not json" if self.fail_parse else self.reply_text,
+                },
+                ensure_ascii=False,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        return {"id": self.temp_id, "state": {"runState": "RUN_STATE_RUNNING"}}
+
+    def get_conversation(self, conversation_id: str, *, timeout=5.0):
+        self.polls += 1
+        return {
+            "id": conversation_id,
+            "state": {"runState": "RUN_STATE_RUNNING" if self.polls < 2 else "RUN_STATE_IDLE"},
+        }
+
+    def delete_conversation(self, conversation_id: str, *, timeout=5.0):
+        self.deleted.append(conversation_id)
+
+
 class TestModelClient(unittest.TestCase):
-    def test_gemini_call_and_usage_ledger(self):
+    def test_agy_rpc_ephemeral_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agy_home = Path(tmp) / "agy_home"
+            root = Path(tmp) / "data"
+            plugin_root = Path(__file__).resolve().parents[1]
+            fake_rpc = _FakeRPC(
+                agy_home,
+                json.dumps({"action": "rename", "title": "🧩 agy-title｜内置模型调用", "reason": "ok"}, ensure_ascii=False),
+            )
+            config = {"provider": "agy", "model": "flash_lite", "agy_mode": "rpc", "model_timeout_seconds": 15}
+            context = {
+                "current_title": "New Chat",
+                "project_hint": "agy-title",
+                "original_goal": "支持内置模型",
+                "recent_turns": [{"id": "1", "messages": [{"role": "user", "text": "支持内置模型"}]}],
+            }
+            with patch.dict(os.environ, {"AGY_TITLE_HOME": str(agy_home)}):
+                with usage_scope(root, "naming", "conv-1"):
+                    res, usage = model_client.generate_title(config, context, plugin_root, rpc_client=fake_rpc)
+
+            self.assertEqual(res["title"], "🧩 内置模型调用" if False else "🧩 agy-title｜内置模型调用")
+            self.assertEqual(usage["total_tokens"], 520)
+            self.assertEqual(len(fake_rpc.created), 1)
+            self.assertEqual(fake_rpc.created[0]["tags"], [EPHEMERAL_WORKER_TAG])
+            self.assertIn(EPHEMERAL_MARKER, fake_rpc.created[0]["prompt"])
+            self.assertEqual(fake_rpc.deleted, [fake_rpc.temp_id])
+
+            # 即使响应解析失败，也必须调用 delete_conversation 清理临时会话
+            bad_rpc = _FakeRPC(agy_home, "", fail_parse=True)
+            with patch.dict(os.environ, {"AGY_TITLE_HOME": str(agy_home)}):
+                with self.assertRaises(model_client.BackendError):
+                    model_client.generate_title(config, context, plugin_root, rpc_client=bad_rpc)
+            self.assertEqual(bad_rpc.deleted, [bad_rpc.temp_id])
+
+    def test_agy_cli_mode(self):
+        plugin_root = Path(__file__).resolve().parents[1]
+        config = {"provider": "agy", "model": "gemini-3.5-flash-lite", "agy_mode": "cli", "model_timeout_seconds": 15}
+        context = {
+            "current_title": "New Chat",
+            "project_hint": "",
+            "original_goal": "测试 CLI 调用",
+            "recent_turns": [{"id": "1", "messages": [{"role": "user", "text": "测试 CLI 调用"}]}],
+        }
+
+        class FakeProc:
+            returncode = 0
+            stdout = json.dumps({
+                "result": json.dumps({"action": "rename", "title": "🧩 agy CLI｜集成测试", "reason": "ok"}, ensure_ascii=False),
+                "usage": {"input_tokens": 30, "output_tokens": 10, "total_tokens": 40},
+            })
+            stderr = ""
+
+        with patch("shutil.which", return_value="C:/bin/agy.exe"), \
+             patch("subprocess.run", return_value=FakeProc()) as mock_run:
+            res, usage = model_client.generate_title(config, context, plugin_root)
+        self.assertEqual(res["title"], "🧩 agy CLI｜集成测试")
+        self.assertEqual(usage["total_tokens"], 40)
+        self.assertEqual(mock_run.call_args.kwargs["env"]["AGY_TITLE_WORKER"], "1")
+
+    def test_opencode_profile_and_four_wire_apis(self):
+        plugin_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            oc_path = Path(tmp) / "opencode.jsonc"
+            oc_path.write_text(
+                """
+                {
+                  // DeepSeek 小模型默认配置
+                  "small_model": "deepseek/deepseek-v4-flash",
+                  "provider": {
+                    "deepseek": {
+                      "options": {
+                        "apiKey": "{env:TEST_OC_DS_KEY}",
+                        "headers": {"X-Custom-Client": "my-tag"},
+                      },
+                    },
+                  },
+                }
+                """,
+                encoding="utf-8",
+            )
+            context = {
+                "current_title": "New Chat",
+                "project_hint": "",
+                "original_goal": "配置 OpenCode 网关",
+                "recent_turns": [{"id": "1", "messages": [{"role": "user", "text": "配置 OpenCode 网关"}]}],
+            }
+
+            # 1) Chat Completions + 降级重试（首次 400 -> 剥离 reasoning_effort 与切 json_object）
+            calls = []
+
+            def fake_urlopen(req, timeout=15):
+                calls.append(req)
+                body = json.loads(req.data.decode("utf-8"))
+                if len(calls) == 1 and "reasoning_effort" in body:
+                    raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"{}"))
+                return _FakeHTTPResponse({
+                    "choices": [{"message": {"content": json.dumps({"action": "rename", "title": "⚙️ OpenCode｜网关请求配置", "reason": "ok"}, ensure_ascii=False)}}],
+                    "usage": {"prompt_tokens": 80, "completion_tokens": 20, "total_tokens": 100},
+                })
+
+            cfg_cc = {
+                "provider": "opencode",
+                "model": "auto",
+                "opencode_config_path": str(oc_path),
+                "opencode_version": "1.18.18",
+                "model_timeout_seconds": 15,
+            }
+            with patch.dict(os.environ, {"TEST_OC_DS_KEY": "sk-test-123"}), \
+                 patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                res, usage = model_client.generate_title(cfg_cc, context, plugin_root)
+            self.assertEqual(res["title"], "⚙️ OpenCode｜网关请求配置")
+            self.assertEqual(usage["total_tokens"], 100)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[1].full_url, "https://api.deepseek.com/chat/completions")
+            self.assertEqual(calls[1].headers["User-agent"], "opencode/1.18.18")
+            self.assertEqual(calls[1].headers["X-custom-client"], "my-tag")
+
+            # 2) OpenAI Responses API 请求体
+            cfg_resp = {
+                "provider": "opencode",
+                "model": "openai/gpt-5-mini",
+                "opencode_wire_api": "responses",
+                "base_url": "https://proxy.example.com/v1",
+                "api_key_env": "TEST_OC_DS_KEY",
+                "model_timeout_seconds": 15,
+            }
+            resp_payload = _FakeHTTPResponse({
+                "output_text": json.dumps({"action": "rename", "title": "🧩 Responses｜协议体适配", "reason": "ok"}, ensure_ascii=False),
+                "usage": {"input_tokens": 50, "output_tokens": 15, "total_tokens": 65},
+            })
+            with patch.dict(os.environ, {"TEST_OC_DS_KEY": "sk-test-123"}), \
+                 patch("urllib.request.urlopen", return_value=resp_payload) as mock_resp:
+                res2, usage2 = model_client.generate_title(cfg_resp, context, plugin_root)
+            self.assertEqual(res2["title"], "🧩 Responses｜协议体适配")
+            self.assertEqual(usage2["total_tokens"], 65)
+            req_resp = mock_resp.call_args[0][0]
+            self.assertEqual(req_resp.full_url, "https://proxy.example.com/v1/responses")
+            sent_resp = json.loads(req_resp.data.decode("utf-8"))
+            self.assertIn("instructions", sent_resp)
+            self.assertEqual(sent_resp["input"][0]["content"][0]["type"], "input_text")
+
+            # 3) Anthropic Messages API 请求体
+            cfg_ant = {
+                "provider": "opencode",
+                "model": "anthropic/claude-haiku",
+                "opencode_wire_api": "anthropic",
+                "base_url": "https://proxy.example.com/v1",
+                "api_key_env": "TEST_OC_DS_KEY",
+                "model_timeout_seconds": 15,
+            }
+            ant_payload = _FakeHTTPResponse({
+                "content": [{"type": "text", "text": json.dumps({"action": "rename", "title": "🧩 Anthropic｜协议体适配", "reason": "ok"}, ensure_ascii=False)}],
+                "usage": {"input_tokens": 40, "output_tokens": 12},
+            })
+            with patch.dict(os.environ, {"TEST_OC_DS_KEY": "sk-ant-123"}), \
+                 patch("urllib.request.urlopen", return_value=ant_payload) as mock_ant:
+                res3, usage3 = model_client.generate_title(cfg_ant, context, plugin_root)
+            self.assertEqual(res3["title"], "🧩 Anthropic｜协议体适配")
+            self.assertEqual(usage3["total_tokens"], 52)
+            req_ant = mock_ant.call_args[0][0]
+            self.assertEqual(req_ant.full_url, "https://proxy.example.com/v1/messages")
+            self.assertEqual(req_ant.headers["X-api-key"], "sk-ant-123")
+            self.assertNotIn("User-agent", req_ant.headers)
+
+            # 4) 同时存在 opencode.json 与空 opencode.jsonc 时应深合并而不丢失配置
+            xdg_dir = Path(tmp) / "xdg"
+            oc_dir = xdg_dir / "opencode"
+            oc_dir.mkdir(parents=True)
+            (oc_dir / "opencode.json").write_text(
+                json.dumps({
+                    "small_model": "deepseek/deepseek-v4-flash",
+                    "provider": {"deepseek": {"options": {"apiKey": "{env:TEST_OC_DS_KEY}"}}},
+                }),
+                encoding="utf-8",
+            )
+            (oc_dir / "opencode.jsonc").write_text('{"$schema": "https://opencode.ai/config.json"}\n', encoding="utf-8")
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg_dir), "TEST_OC_DS_KEY": "sk-merged", "OPENCODE_CONFIG": ""}):
+                merged_profile = model_client.resolve_opencode_profile({"provider": "opencode", "model": "auto"})
+            self.assertEqual(merged_profile["model_id"], "deepseek-v4-flash")
+            self.assertEqual(merged_profile["api_key"], "sk-merged")
+
+    def test_direct_gemini_call_and_usage_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             plugin_root = Path(__file__).resolve().parents[1]
@@ -40,7 +265,7 @@ class TestModelClient(unittest.TestCase):
             }
             context = {
                 "current_title": "New Chat",
-                "project_hint": "agv-title",
+                "project_hint": "agy-title",
                 "original_goal": "移植 oil-codex-title 到 Antigravity",
                 "recent_turns": [{"id": "1", "messages": [{"role": "user", "text": "移植 oil-codex-title 到 Antigravity"}]}],
             }
@@ -49,7 +274,7 @@ class TestModelClient(unittest.TestCase):
                     {
                         "content": {
                             "parts": [
-                                {"text": json.dumps({"action": "rename", "title": "🧩 agv-title｜Antigravity 移植", "reason": "目标明确"}, ensure_ascii=False)}
+                                {"text": json.dumps({"action": "rename", "title": "🧩 agy-title｜Antigravity 移植", "reason": "目标明确"}, ensure_ascii=False)}
                             ]
                         }
                     }
@@ -61,7 +286,7 @@ class TestModelClient(unittest.TestCase):
                 with usage_scope(root, "naming", "conv-1"):
                     res, usage = model_client.generate_title(config, context, plugin_root)
             self.assertEqual(res["action"], "rename")
-            self.assertEqual(res["title"], "🧩 agv-title｜Antigravity 移植")
+            self.assertEqual(res["title"], "🧩 agy-title｜Antigravity 移植")
             self.assertEqual(usage["total_tokens"], 150)
             req = mock_open.call_args[0][0]
             self.assertIn("gemini-2.5-flash-lite:generateContent", req.full_url)

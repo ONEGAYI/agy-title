@@ -1,28 +1,29 @@
-"""纯标准库独立命名模型客户端（支持 Gemini API 与 OpenAI-compatible API）。"""
+"""三类独立命名模型客户端：AGY 内置模型（RPC 临时会话 / CLI）、OpenCode 请求体直连、Gemini / OpenAI 兼容 API。"""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 
+from agy_adapter import (
+    EPHEMERAL_MARKER,
+    EPHEMERAL_WORKER_TAG,
+    EPHEMERAL_WORKER_TITLE,
+    BackendError,
+    LanguageServerClient,
+    ModelSkipped,
+    extract_last_planner_response,
+    resolve_antigravity_home,
+    resolve_transcript_path,
+)
 from usage_ledger import begin_attempt
-
-
-class BackendError(RuntimeError):
-    pass
-
-
-class ModelSkipped(BackendError):
-    """调用前发现状态已改变；不是模型失败，也不自动重试。"""
-
-    def __init__(self, status: str):
-        super().__init__(status)
-        self.status = status
-
 
 SCHEMA = {
     "type": "object",
@@ -45,12 +46,277 @@ GEMINI_SCHEMA = {
     "required": ["action", "title", "reason"],
 }
 
+_OPENCODE_PROVIDER_DEFAULTS: dict[str, dict] = {
+    "deepseek": {
+        "base_url": "https://api.deepseek.com",
+        "wire_api": "chat_completions",
+        "api_key_env": "DEEPSEEK_API_KEY",
+    },
+    "openai": {
+        "base_url": "https://api.openai.com/v1",
+        "wire_api": "responses",
+        "api_key_env": "OPENAI_API_KEY",
+    },
+    "anthropic": {
+        "base_url": "https://api.anthropic.com/v1",
+        "wire_api": "anthropic",
+        "api_key_env": "ANTHROPIC_API_KEY",
+    },
+    "google": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "wire_api": "google",
+        "api_key_env": "GEMINI_API_KEY",
+    },
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "wire_api": "chat_completions",
+        "api_key_env": "OPENROUTER_API_KEY",
+    },
+    "zhipuai": {
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "wire_api": "chat_completions",
+        "api_key_env": "Z_AI_API_KEY",
+    },
+    "zai": {
+        "base_url": "https://api.z.ai/api/paas/v4",
+        "wire_api": "chat_completions",
+        "api_key_env": "Z_AI_API_KEY",
+    },
+    "siliconflow": {
+        "base_url": "https://api.siliconflow.cn/v1",
+        "wire_api": "chat_completions",
+        "api_key_env": "SILICONFLOW_API_KEY",
+    },
+    "xai": {
+        "base_url": "https://api.x.ai/v1",
+        "wire_api": "chat_completions",
+        "api_key_env": "XAI_API_KEY",
+    },
+}
+
+_NPM_TO_WIRE_API = {
+    "@ai-sdk/openai": "responses",
+    "@ai-sdk/openai-compatible": "chat_completions",
+    "@ai-sdk/anthropic": "anthropic",
+    "@ai-sdk/google": "google",
+}
+
+
+def _strip_jsonc(raw: str) -> str:
+    out: list[str] = []
+    i, n = 0, len(raw)
+    in_str = False
+    while i < n:
+        c = raw[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+            i += 1
+        else:
+            if c == '"':
+                in_str = True
+                out.append(c)
+                i += 1
+            elif raw[i:i + 2] == "//":
+                while i < n and raw[i] not in "\r\n":
+                    i += 1
+            elif raw[i:i + 2] == "/*":
+                end = raw.find("*/", i + 2)
+                i = end + 2 if end != -1 else n
+            else:
+                out.append(c)
+                i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def _read_jsonc(path: Path) -> dict:
+    data = json.loads(_strip_jsonc(path.read_text(encoding="utf-8")))
+    if not isinstance(data, dict):
+        raise ValueError(f"配置文件必须是 JSON 对象: {path}")
+    return data
+
+
+def _extract_json_object(text: str) -> dict:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except ValueError:
+        pass
+    match = re.search(r"\{[\s\S]*\}", cleaned)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+    raise BackendError("模型返回了无效 JSON")
+
+
+def _resolve_secret_value(raw_value: str | None) -> str:
+    if not raw_value:
+        return ""
+    val = str(raw_value).strip()
+    m = re.fullmatch(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", val)
+    if m:
+        return os.environ.get(m.group(1), "").strip()
+    return val
+
+
+def _opencode_config_candidates(explicit_path: str | None = None) -> list[Path]:
+    if explicit_path:
+        return [Path(explicit_path).expanduser()]
+    env_cfg = os.environ.get("OPENCODE_CONFIG", "").strip()
+    if env_cfg:
+        return [Path(env_cfg).expanduser()]
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return [
+        xdg / "opencode" / "opencode.json",
+        xdg / "opencode" / "opencode.jsonc",
+    ]
+
+
+def _deep_merge_dict(base: dict, override: dict) -> dict:
+    merged = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k] = _deep_merge_dict(merged[k], v)
+        else:
+            merged[k] = v
+    return merged
+
+
+def _load_opencode_auth(provider_id: str) -> str:
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    auth_path = data_home / "opencode" / "auth.json"
+    if not auth_path.is_file():
+        return ""
+    try:
+        auth_data = json.loads(auth_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    entry = auth_data.get(provider_id) if isinstance(auth_data, dict) else None
+    if isinstance(entry, dict):
+        return str(entry.get("key") or entry.get("token") or entry.get("access") or "").strip()
+    if isinstance(entry, str):
+        return entry.strip()
+    return ""
+
+
+def _detect_opencode_version(config: dict) -> str:
+    explicit = (config.get("opencode_version") or "").strip()
+    if explicit:
+        return explicit
+    return "1.18.18"
+
+
+def resolve_opencode_profile(config: dict) -> dict:
+    """结合用户显式配置与本机 opencode.json(c) 解析最终请求参数。"""
+    oc_cfg: dict = {}
+    for candidate in _opencode_config_candidates(config.get("opencode_config_path")):
+        if candidate.is_file():
+            try:
+                oc_cfg = _deep_merge_dict(oc_cfg, _read_jsonc(candidate))
+            except (OSError, ValueError):
+                continue
+
+    raw_model = (config.get("model") or "").strip()
+    if not raw_model or raw_model.lower() == "auto":
+        raw_model = str(oc_cfg.get("small_model") or oc_cfg.get("model") or "").strip()
+    if not raw_model:
+        raise BackendError("OpenCode 模式未指定 model，且 opencode.json 中未找到 small_model/model")
+
+    if "/" in raw_model:
+        provider_id, model_id = raw_model.split("/", 1)
+    else:
+        provider_id, model_id = "openai", raw_model
+
+    providers = oc_cfg.get("provider") or oc_cfg.get("providers") or {}
+    p_cfg = providers.get(provider_id) if isinstance(providers, dict) else None
+    p_cfg = p_cfg if isinstance(p_cfg, dict) else {}
+    p_opts = p_cfg.get("options") or p_cfg.get("settings") or {}
+    p_opts = p_opts if isinstance(p_opts, dict) else {}
+    m_cfg = ((p_cfg.get("models") or {}).get(model_id) if isinstance(p_cfg.get("models"), dict) else None) or {}
+    m_cfg = m_cfg if isinstance(m_cfg, dict) else {}
+
+    defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
+    npm_pkg = str(p_cfg.get("npm") or p_cfg.get("package") or "").strip()
+
+    wire_api = (config.get("opencode_wire_api") or "auto").strip().lower()
+    if wire_api == "auto":
+        wire_api = _NPM_TO_WIRE_API.get(npm_pkg) or defaults.get("wire_api") or "chat_completions"
+
+    base_url = (
+        config.get("base_url")
+        or p_opts.get("baseURL")
+        or p_opts.get("baseUrl")
+        or p_cfg.get("api")
+        or defaults.get("base_url")
+        or ""
+    ).strip()
+    if not base_url:
+        raise BackendError(f"OpenCode provider '{provider_id}' 缺少 base_url；请通过 configure --base-url 指定")
+
+    api_key = ""
+    if config.get("api_key_env"):
+        api_key = os.environ.get(str(config["api_key_env"]).strip(), "").strip()
+    if not api_key:
+        api_key = _resolve_secret_value(p_opts.get("apiKey"))
+    if not api_key:
+        env_candidates: list[str] = []
+        if isinstance(p_cfg.get("env"), list):
+            env_candidates.extend(str(x) for x in p_cfg["env"] if x)
+        if defaults.get("api_key_env"):
+            env_candidates.append(defaults["api_key_env"])
+        for env_name in env_candidates:
+            api_key = os.environ.get(env_name, "").strip()
+            if api_key:
+                break
+    if not api_key:
+        api_key = _load_opencode_auth(provider_id)
+    if not api_key:
+        hint_env = config.get("api_key_env") or defaults.get("api_key_env") or "API_KEY"
+        raise BackendError(f"OpenCode provider '{provider_id}' 缺少 API Key；请设置环境变量 {hint_env} 或在 opencode.json 配置")
+
+    headers: dict[str, str] = {}
+    if wire_api != "anthropic":
+        headers["User-Agent"] = f"opencode/{_detect_opencode_version(config)}"
+    for src in (p_opts.get("headers"), m_cfg.get("headers"), config.get("opencode_headers")):
+        if isinstance(src, dict):
+            for k, v in src.items():
+                if k and v is not None:
+                    headers[str(k)] = _resolve_secret_value(str(v))
+
+    return {
+        "provider_id": provider_id,
+        "model_id": model_id,
+        "wire_api": wire_api,
+        "base_url": base_url.rstrip("/"),
+        "api_key": api_key,
+        "headers": headers,
+        "reasoning_effort": config.get("reasoning_effort"),
+    }
+
 
 def resolve_api_key(config: dict) -> str:
+    provider = config.get("provider", "agy")
+    if provider == "agy":
+        return "built-in"
+    if provider == "opencode":
+        return resolve_opencode_profile(config)["api_key"]
     env_name = config.get("api_key_env")
     candidates = [env_name] if env_name else (
         ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
-        if config.get("provider", "gemini") == "gemini"
+        if provider == "gemini"
         else ["OPENAI_API_KEY"]
     )
     for name in candidates:
@@ -71,18 +337,26 @@ def _post_json(url: str, headers: dict[str, str], payload: dict, timeout: float)
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
+            detail = exc.read().decode("utf-8", errors="replace")[:350]
         except OSError:
             pass
+        finally:
+            exc.close()
         raise BackendError(f"命名模型 HTTP {exc.code}: {detail}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise BackendError(f"命名模型网络/超时失败: {exc}") from exc
 
 
-def _call_gemini(config: dict, system_prompt: str, context: dict, timeout: float) -> tuple[dict, dict]:
-    api_key = resolve_api_key(config)
-    model = config["model"]
-    base = (config.get("base_url") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+def _call_gemini(
+    base_url: str,
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[dict, dict]:
+    base = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
     url = f"{base}/models/{model}:generateContent"
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -96,6 +370,7 @@ def _call_gemini(config: dict, system_prompt: str, context: dict, timeout: float
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "x-goog-api-key": api_key,
+        **(extra_headers or {}),
     }
     data = _post_json(url, headers, payload, timeout)
     meta = data.get("usageMetadata") or {}
@@ -111,19 +386,23 @@ def _call_gemini(config: dict, system_prompt: str, context: dict, timeout: float
     text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
     if not text:
         raise BackendError("Gemini 返回空内容")
-    try:
-        result = json.loads(text)
-    except ValueError as exc:
-        raise BackendError("Gemini 返回了无效 JSON") from exc
-    return result, usage
+    return _extract_json_object(text), usage
 
 
-def _call_openai_compat(config: dict, system_prompt: str, context: dict, timeout: float) -> tuple[dict, dict]:
-    api_key = resolve_api_key(config)
-    model = config["model"]
-    base = (config.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+def _call_chat_completions(
+    base_url: str,
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    *,
+    extra_headers: dict[str, str] | None = None,
+    reasoning_effort: str | None = None,
+) -> tuple[dict, dict]:
+    base = (base_url or "https://api.openai.com/v1").rstrip("/")
     url = f"{base}/chat/completions"
-    payload = {
+    payload: dict = {
         "model": model,
         "temperature": 0.2,
         "messages": [
@@ -135,16 +414,29 @@ def _call_openai_compat(config: dict, system_prompt: str, context: dict, timeout
             "json_schema": {"name": "title_decision", "strict": True, "schema": SCHEMA},
         },
     }
+    if reasoning_effort:
+        payload["reasoning_effort"] = reasoning_effort
     headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Authorization": f"Bearer {api_key}",
+        **(extra_headers or {}),
     }
     try:
         data = _post_json(url, headers, payload, timeout)
     except BackendError as exc:
-        if "HTTP 400" in str(exc) or "json_schema" in str(exc):
+        msg = str(exc)
+        if any(code in msg for code in ("HTTP 400", "HTTP 422", "json_schema", "response_format", "reasoning_effort")):
+            payload.pop("reasoning_effort", None)
             payload["response_format"] = {"type": "json_object"}
-            data = _post_json(url, headers, payload, timeout)
+            try:
+                data = _post_json(url, headers, payload, timeout)
+            except BackendError as exc2:
+                msg2 = str(exc2)
+                if any(code in msg2 for code in ("HTTP 400", "HTTP 422", "response_format")):
+                    payload.pop("response_format", None)
+                    data = _post_json(url, headers, payload, timeout)
+                else:
+                    raise
         else:
             raise
     raw_usage = data.get("usage") or {}
@@ -155,15 +447,335 @@ def _call_openai_compat(config: dict, system_prompt: str, context: dict, timeout
     }
     choices = data.get("choices") or []
     if not choices:
-        raise BackendError("OpenAI-compatible API 未返回 choices")
+        raise BackendError("Chat Completions API 未返回 choices")
     text = ((choices[0].get("message") or {}).get("content") or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
+    if not text:
+        raise BackendError("Chat Completions API 返回空内容")
+    return _extract_json_object(text), usage
+
+
+def _call_responses_api(
+    base_url: str,
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    *,
+    extra_headers: dict[str, str] | None = None,
+    reasoning_effort: str | None = None,
+) -> tuple[dict, dict]:
+    base = (base_url or "https://api.openai.com/v1").rstrip("/")
+    url = f"{base}/responses"
+    payload: dict = {
+        "model": model,
+        "instructions": system_prompt,
+        "input": [
+            {
+                "role": "user",
+                "content": [{"type": "input_text", "text": json.dumps(context, ensure_ascii=False)}],
+            }
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "title_decision",
+                "strict": True,
+                "schema": SCHEMA,
+            }
+        },
+    }
+    if reasoning_effort:
+        payload["reasoning"] = {"effort": reasoning_effort}
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Authorization": f"Bearer {api_key}",
+        **(extra_headers or {}),
+    }
     try:
-        result = json.loads(text)
-    except ValueError as exc:
-        raise BackendError("OpenAI-compatible API 返回了无效 JSON") from exc
-    return result, usage
+        data = _post_json(url, headers, payload, timeout)
+    except BackendError as exc:
+        msg = str(exc)
+        if any(code in msg for code in ("HTTP 400", "HTTP 422", "json_schema", "reasoning")):
+            payload.pop("reasoning", None)
+            payload["text"] = {"format": {"type": "json_object"}}
+            data = _post_json(url, headers, payload, timeout)
+        else:
+            raise
+    raw_usage = data.get("usage") or {}
+    in_tok = int(raw_usage.get("input_tokens", 0) or 0)
+    out_tok = int(raw_usage.get("output_tokens", 0) or 0)
+    usage = {
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "total_tokens": int(raw_usage.get("total_tokens", in_tok + out_tok) or (in_tok + out_tok)),
+    }
+    text = str(data.get("output_text") or "").strip()
+    if not text:
+        texts: list[str] = []
+        for item in data.get("output") or []:
+            if not isinstance(item, dict) or item.get("type") != "message":
+                continue
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
+                    texts.append(str(part.get("text") or ""))
+        text = "".join(texts).strip()
+    if not text:
+        raise BackendError("Responses API 返回空内容")
+    return _extract_json_object(text), usage
+
+
+def _call_anthropic_messages(
+    base_url: str,
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    *,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[dict, dict]:
+    base = (base_url or "https://api.anthropic.com/v1").rstrip("/")
+    url = f"{base}/messages"
+    payload = {
+        "model": model,
+        "max_tokens": 512,
+        "temperature": 0.2,
+        "system": system_prompt,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(context, ensure_ascii=False)
+                        + "\n\n仅返回严格匹配要求的单个 JSON 对象，不要包含额外说明。",
+                    }
+                ],
+            }
+        ],
+    }
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        **(extra_headers or {}),
+    }
+    data = _post_json(url, headers, payload, timeout)
+    raw_usage = data.get("usage") or {}
+    in_tok = int(raw_usage.get("input_tokens", 0) or 0)
+    out_tok = int(raw_usage.get("output_tokens", 0) or 0)
+    usage = {
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "total_tokens": in_tok + out_tok,
+    }
+    parts = data.get("content") or []
+    text = "".join(
+        str(p.get("text") or "")
+        for p in parts
+        if isinstance(p, dict) and p.get("type") == "text"
+    ).strip()
+    if not text:
+        raise BackendError("Anthropic Messages API 返回空内容")
+    return _extract_json_object(text), usage
+
+
+def _call_opencode(config: dict, system_prompt: str, context: dict, timeout: float) -> tuple[dict, dict]:
+    profile = resolve_opencode_profile(config)
+    wire_api = profile["wire_api"]
+    base_url = profile["base_url"]
+    api_key = profile["api_key"]
+    model_id = profile["model_id"]
+    headers = profile["headers"]
+    effort = profile.get("reasoning_effort") or "low"
+
+    if wire_api == "chat_completions":
+        return _call_chat_completions(
+            base_url,
+            api_key,
+            model_id,
+            system_prompt,
+            context,
+            timeout,
+            extra_headers=headers,
+            reasoning_effort=effort,
+        )
+    if wire_api == "responses":
+        return _call_responses_api(
+            base_url,
+            api_key,
+            model_id,
+            system_prompt,
+            context,
+            timeout,
+            extra_headers=headers,
+            reasoning_effort=effort,
+        )
+    if wire_api == "anthropic":
+        return _call_anthropic_messages(
+            base_url,
+            api_key,
+            model_id,
+            system_prompt,
+            context,
+            timeout,
+            extra_headers=headers,
+        )
+    if wire_api == "google":
+        return _call_gemini(
+            base_url,
+            api_key,
+            model_id,
+            system_prompt,
+            context,
+            timeout,
+            extra_headers=headers,
+        )
+    raise BackendError(f"不支持的 OpenCode wire_api: {wire_api}")
+
+
+def _build_agy_prompt(system_prompt: str, context: dict) -> str:
+    return (
+        f"{EPHEMERAL_MARKER}\n"
+        "严格约束：严禁调用任何工具、读取文件、搜索或运行命令；只根据下方规则和输入 JSON 直接输出一行合法 JSON。\n"
+        '输出格式必须恰好为：{"action":"keep"|"rename","title":"...","reason":"..."}\n\n'
+        f"=== 命名规则 ===\n{system_prompt}\n\n"
+        f"=== 输入上下文 JSON ===\n{json.dumps(context, ensure_ascii=False)}"
+    )
+
+
+def _call_agy_cli(agy_bin: str, model: str, system_prompt: str, context: dict, timeout: float) -> tuple[dict, dict]:
+    prompt = _build_agy_prompt(system_prompt, context)
+    env = os.environ.copy()
+    env["AGY_TITLE_WORKER"] = "1"
+    args = [
+        agy_bin,
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--json-schema",
+        json.dumps(SCHEMA, ensure_ascii=False),
+    ]
+    if model and model not in ("flash_lite", "flash", "pro"):
+        args.extend(["--model", model])
+    kwargs: dict = {"capture_output": True, "encoding": "utf-8", "env": env, "timeout": timeout}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(args, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise BackendError("agy CLI 调用超时；原标题保留") from exc
+    except OSError as exc:
+        raise BackendError(f"agy CLI 启动失败: {exc}") from exc
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()[:300]
+        raise BackendError(f"agy CLI 返回非零退出码 ({proc.returncode}): {err}")
+    raw = (proc.stdout or "").strip()
+    if not raw:
+        raise BackendError("agy CLI 返回空输出")
+    parsed = _extract_json_object(raw)
+    usage: dict = {}
+    if "action" not in parsed and isinstance(parsed.get("result"), (str, dict)):
+        raw_usage = parsed.get("usage") or {}
+        if isinstance(raw_usage, dict):
+            usage = {
+                "input_tokens": int(raw_usage.get("input_tokens", 0) or 0),
+                "output_tokens": int(raw_usage.get("output_tokens", 0) or 0),
+                "total_tokens": int(raw_usage.get("total_tokens", 0) or 0),
+            }
+        inner = parsed["result"]
+        parsed = inner if isinstance(inner, dict) else _extract_json_object(str(inner))
+    return parsed, usage
+
+
+def _call_agy_rpc(
+    config: dict,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    *,
+    rpc_client: LanguageServerClient | None = None,
+) -> tuple[dict, dict]:
+    agy_home = resolve_antigravity_home()
+    rpc = rpc_client or LanguageServerClient.discover(agy_home)
+    if rpc is None:
+        raise BackendError("未检测到运行中的 Antigravity Language Server，无法使用 AGY 内置模型")
+
+    model = (config.get("model") or "flash_lite").strip()
+    prompt = _build_agy_prompt(system_prompt, context)
+    deadline = time.monotonic() + timeout
+    created = rpc.create_conversation(
+        prompt,
+        model=model,
+        title=EPHEMERAL_WORKER_TITLE,
+        tags=[EPHEMERAL_WORKER_TAG],
+        timeout=min(10.0, max(2.0, timeout)),
+    )
+    temp_id = str(created.get("id") or "").strip()
+    if not temp_id:
+        raise BackendError("CreateConversation 未返回临时会话 ID")
+
+    try:
+        delay = 0.25
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BackendError("AGY 内置命名模型超时；原标题保留")
+            time.sleep(min(delay, remaining))
+            delay = min(0.5, delay + 0.1)
+            conv = rpc.get_conversation(temp_id, timeout=min(5.0, max(1.0, deadline - time.monotonic())))
+            if not conv:
+                raise BackendError("AGY 临时工作会话意外消失")
+            run_state = (conv.get("state") or {}).get("runState")
+            if run_state == "RUN_STATE_IDLE":
+                break
+            if run_state == "RUN_STATE_CANCELLING":
+                raise BackendError("AGY 临时工作会话被取消")
+
+        text, usage = "", {}
+        settle_deadline = min(deadline, time.monotonic() + 1.5)
+        while True:
+            t_path = resolve_transcript_path(agy_home, temp_id)
+            if t_path:
+                text, usage = extract_last_planner_response(t_path)
+                if text:
+                    break
+            if time.monotonic() >= settle_deadline:
+                break
+            time.sleep(0.15)
+        if not text:
+            raise BackendError("AGY 内置模型未生成有效回复")
+        return _extract_json_object(text), usage
+    finally:
+        try:
+            rpc.delete_conversation(temp_id, timeout=5.0)
+        except BackendError:
+            pass
+
+
+def _call_agy(
+    config: dict,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    *,
+    rpc_client: LanguageServerClient | None = None,
+) -> tuple[dict, dict]:
+    mode = (config.get("agy_mode") or "auto").strip().lower()
+    explicit_bin = config.get("agy_bin")
+    cli_bin = shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
+
+    if mode == "cli":
+        if not cli_bin:
+            raise BackendError("已配置 agy_mode=cli 但未找到 agy 可执行文件")
+        return _call_agy_cli(cli_bin, config.get("model", "flash_lite"), system_prompt, context, timeout)
+
+    if mode == "auto" and explicit_bin and cli_bin:
+        return _call_agy_cli(cli_bin, config.get("model", "flash_lite"), system_prompt, context, timeout)
+
+    return _call_agy_rpc(config, system_prompt, context, timeout, rpc_client=rpc_client)
 
 
 def normalize_project_prefix(candidate: dict, context: dict) -> dict:
@@ -182,7 +794,14 @@ def normalize_project_prefix(candidate: dict, context: dict) -> dict:
     return {**candidate, "title": emoji + " " + remaining}
 
 
-def generate_json(config: dict, context: dict, policy_path: Path, *, before_model=None) -> tuple[dict, dict]:
+def generate_json(
+    config: dict,
+    context: dict,
+    policy_path: Path,
+    *,
+    before_model=None,
+    rpc_client: LanguageServerClient | None = None,
+) -> tuple[dict, dict]:
     deadline = time.monotonic() + config["model_timeout_seconds"]
     system_prompt = policy_path.read_text(encoding="utf-8")
     if before_model:
@@ -191,15 +810,36 @@ def generate_json(config: dict, context: dict, policy_path: Path, *, before_mode
     if remaining <= 0:
         raise BackendError("状态复核已耗尽本次模型时间预算")
 
-    provider = config.get("provider", "gemini")
+    provider = config.get("provider", "agy")
     attempt = begin_attempt(config)
     usage: dict = {}
     status = "interrupted"
     try:
-        if provider == "gemini":
-            result, usage = _call_gemini(config, system_prompt, context, remaining)
+        if provider == "agy":
+            result, usage = _call_agy(config, system_prompt, context, remaining, rpc_client=rpc_client)
+        elif provider == "opencode":
+            result, usage = _call_opencode(config, system_prompt, context, remaining)
+        elif provider == "gemini":
+            api_key = resolve_api_key(config)
+            result, usage = _call_gemini(
+                config.get("base_url") or "",
+                api_key,
+                config["model"],
+                system_prompt,
+                context,
+                remaining,
+            )
         elif provider == "openai_compat":
-            result, usage = _call_openai_compat(config, system_prompt, context, remaining)
+            api_key = resolve_api_key(config)
+            result, usage = _call_chat_completions(
+                config.get("base_url") or "",
+                api_key,
+                config["model"],
+                system_prompt,
+                context,
+                remaining,
+                reasoning_effort=config.get("reasoning_effort"),
+            )
         else:
             raise BackendError(f"不支持的 provider: {provider}")
         status = "completed"
@@ -218,7 +858,14 @@ def generate_json(config: dict, context: dict, policy_path: Path, *, before_mode
             attempt.finish(status, usage)
 
 
-def _generate_title_once(config: dict, context: dict, plugin_root: Path, *, before_model=None) -> tuple[dict, dict]:
+def _generate_title_once(
+    config: dict,
+    context: dict,
+    plugin_root: Path,
+    *,
+    before_model=None,
+    rpc_client: LanguageServerClient | None = None,
+) -> tuple[dict, dict]:
     trivial = {"", "你好", "您好", "hi", "hello", "嗨", "谢谢", "好的", "好", "ok", "收到", "继续", "嗯"}
     user_texts = [context.get("original_goal", "")] + [
         message.get("text", "")
@@ -232,13 +879,32 @@ def _generate_title_once(config: dict, context: dict, plugin_root: Path, *, befo
             "title": context.get("current_title", ""),
             "reason": "只有问候或确认，缺少新的命名依据",
         }, {}
-    result, usage = generate_json(config, context, plugin_root / "prompts/naming.md", before_model=before_model)
+    result, usage = generate_json(
+        config,
+        context,
+        plugin_root / "prompts/naming.md",
+        before_model=before_model,
+        rpc_client=rpc_client,
+    )
     return normalize_project_prefix(result, context), usage
 
 
-def generate_title(config: dict, context: dict, plugin_root: Path, *, before_model=None) -> tuple[dict, dict]:
+def generate_title(
+    config: dict,
+    context: dict,
+    plugin_root: Path,
+    *,
+    before_model=None,
+    rpc_client: LanguageServerClient | None = None,
+) -> tuple[dict, dict]:
     deadline = time.monotonic() + config.get("model_timeout_seconds", 30)
-    candidate, usage = _generate_title_once(config, context, plugin_root, before_model=before_model)
+    candidate, usage = _generate_title_once(
+        config,
+        context,
+        plugin_root,
+        before_model=before_model,
+        rpc_client=rpc_client,
+    )
     current = context.get("current_title", "")
     legacy = bool(current) and (current.count("｜") != 1 or current.startswith("🛠"))
     remaining = deadline - time.monotonic()
@@ -252,6 +918,7 @@ def generate_title(config: dict, context: dict, plugin_root: Path, *, before_mod
             },
             plugin_root,
             before_model=before_model,
+            rpc_client=rpc_client,
         )
         usage = {key: usage.get(key, 0) + retry_usage.get(key, 0) for key in usage.keys() | retry_usage.keys()}
     return candidate, usage
