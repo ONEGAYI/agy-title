@@ -856,6 +856,11 @@ def _call_agy_rpc(
             pass
 
 
+def _find_agy_cli(config: dict) -> str | None:
+    explicit_bin = config.get("agy_bin")
+    return shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
+
+
 def resolve_agy_execution(
     config: dict,
     agy_home: Path | None = None,
@@ -864,8 +869,7 @@ def resolve_agy_execution(
 ) -> tuple[str, object]:
     """按 agy_mode 统一解析 AGY 执行通道（auto 模式严格优先 RPC，未命中再回退 CLI）。"""
     mode = (config.get("agy_mode") or "auto").strip().lower()
-    explicit_bin = config.get("agy_bin")
-    cli_bin = shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
+    cli_bin = _find_agy_cli(config)
     home = agy_home or resolve_antigravity_home()
 
     if mode == "cli":
@@ -895,8 +899,7 @@ def inspect_backend_status(
     """统一探测当前配置模型后端的健康与就绪状态，供 doctor 与 MCP App 共用。"""
     provider = config.get("provider", "agy")
     if provider == "agy":
-        explicit_bin = config.get("agy_bin")
-        cli_bin = shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
+        cli_bin = _find_agy_cli(config)
         try:
             channel, target = resolve_agy_execution(config, agy_home, rpc_client=rpc_client)
         except BackendError as exc:

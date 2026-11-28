@@ -225,6 +225,47 @@ class TestTitleLogic(unittest.TestCase):
             self.assertIsNone(cfg2["api_key_env"])
             self.assertEqual(cfg2["opencode_wire_api"], "auto")
 
+            with self.assertRaises(ValueError):
+                agy_title.update_config(root, {"provider": "invalid_provider"})
+
+    def test_initial_greeting_keep_does_not_lock_when_host_fills_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
+            config = dict(agy_title.DEFAULTS)
+            conv = {
+                "id": cid,
+                "name": "",
+                "cwd": "/repo/app",
+                "turns": [{"id": "1", "messages": [{"role": "user", "text": "你好"}]}],
+                "is_subagent": False,
+            }
+            backend = FakeBackend({cid: conv})
+
+            res1 = agy_title.process_conversation(
+                backend,
+                lambda ctx: ({"action": "keep", "title": "", "reason": "问候保留"}, {}),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res1["status"], "kept")
+
+            # 宿主异步填充普通摘要后，第二轮正式目标不得被误锁为 manual_title
+            conv["name"] = "Greeting"
+            conv["turns"].append({"id": "2", "messages": [{"role": "user", "text": "修复支付回调重复发货"}]})
+            res2 = agy_title.process_conversation(
+                backend,
+                lambda ctx: ({"action": "rename", "title": "🧩 支付回调｜重复发货修复", "reason": "明确"}, {"total_tokens": 12}),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res2["status"], "renamed")
+            self.assertEqual(conv["name"], "🧩 支付回调｜重复发货修复")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -743,10 +743,14 @@
     }
 
     async callServerTool(name, args) {
+      const modelTimeout = Number(
+        args && args.draft_config && args.draft_config.model_timeout_seconds
+      ) || 30;
+      const rpcTimeoutMs = Math.max(65000, (modelTimeout + 15) * 1000);
       const res = await this.request("tools/call", {
         name,
         arguments: args || {},
-      }, 65000);
+      }, rpcTimeoutMs);
       if (res && res.isError) {
         const errText = (res.structuredContent && res.structuredContent.error)
           || (Array.isArray(res.content) && res.content[0] && res.content[0].text)
@@ -819,6 +823,10 @@
     }[provider] || "flash_lite";
   }
 
+  function defaultDirectEnvFor(provider) {
+    return provider === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
+  }
+
   function markDirty(isDirty = true) {
     state.dirty = isDirty;
     $("dirtyBadge").classList.toggle("hidden", !isDirty);
@@ -880,7 +888,7 @@
       $("directModelInput").value = d.model || "";
       $("directBaseUrlInput").value = d.base_url || "";
       $("directKeyEnvInput").value = d.api_key_env || "";
-      updateEnvStatusLabel("directKeyStatus", d.api_key_env || (d.provider === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY"));
+      updateEnvStatusLabel("directKeyStatus", d.api_key_env || defaultDirectEnvFor(d.provider));
       document.querySelectorAll("#directPresets .chip").forEach((c) => {
         c.classList.toggle("selected", c.dataset.provider === d.provider && c.dataset.model === d.model);
       });
@@ -1122,7 +1130,12 @@
         readFormIntoDraft(false);
         markDirty();
         if (id === "ocKeyEnvInput") updateEnvStatusLabel("ocKeyStatus", $("ocKeyEnvInput").value);
-        if (id === "directKeyEnvInput") updateEnvStatusLabel("directKeyStatus", $("directKeyEnvInput").value);
+        if (id === "directKeyEnvInput") {
+          updateEnvStatusLabel(
+            "directKeyStatus",
+            $("directKeyEnvInput").value.trim() || defaultDirectEnvFor(state.draft && state.draft.provider)
+          );
+        }
       };
       $(id).addEventListener("input", handler);
       if ($(id).tagName === "SELECT") {

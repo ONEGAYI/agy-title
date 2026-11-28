@@ -51,6 +51,8 @@ DEFAULTS = {
 }
 EMOJI = ("🎬", "🧩", "🔎", "📝", "📅", "🎨", "⚙️", "💬")
 POLICY_VERSION = 2
+MANUAL_LOCK_REASON = "检测到外部改名"
+VALID_PROVIDERS = ("agy", "opencode", "gemini", "openai_compat")
 
 
 def data_dir() -> Path:
@@ -88,7 +90,7 @@ def validate_config(raw: dict) -> dict:
     config = DEFAULTS | raw
     if not isinstance(config["enabled"], bool):
         raise ValueError("enabled 必须是布尔值")
-    if config["provider"] not in ("agy", "opencode", "gemini", "openai_compat"):
+    if config["provider"] not in VALID_PROVIDERS:
         raise ValueError("provider 必须是 agy、opencode、gemini 或 openai_compat")
     if config["agy_mode"] not in ("auto", "rpc", "cli"):
         raise ValueError("agy_mode 必须是 auto、rpc 或 cli")
@@ -125,6 +127,8 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
 
     if "provider" in patch and patch["provider"]:
         new_provider = str(patch["provider"]).strip()
+        if new_provider not in VALID_PROVIDERS:
+            raise ValueError("provider 必须是 agy、opencode、gemini 或 openai_compat")
         if new_provider != current.get("provider"):
             if not str(patch.get("model") or "").strip():
                 next_raw["model"] = _default_model_for_provider(new_provider)
@@ -661,17 +665,18 @@ def _process_conversation(
             state.pop("pending_title", None)
             if apply:
                 atomic_json(path, state)
-        established = bool(state.get("last_fingerprint") or state.get("last_generated_title"))
-        if state.get("locked") and state.get("lock_reason") == "检测到外部改名" and not established:
+        has_seen_title = bool((state.get("last_seen_title") or "").strip())
+        established = bool(state.get("last_generated_title") or has_seen_title)
+        if state.get("locked") and state.get("lock_reason") == MANUAL_LOCK_REASON and not established:
             state.update(locked=False, lock_reason="首次标题尚未建立稳定基线")
             if apply:
                 atomic_json(path, state)
                 audit(root, conversation_id, {"status": "initial_baseline_recovered"})
         if state.get("locked"):
             return {"status": "locked", "title": before["title"]}
-        if established and "last_seen_title" in state and state["last_seen_title"] != before["title"]:
+        if established and has_seen_title and state["last_seen_title"] != before["title"]:
             if apply:
-                state.update(locked=True, lock_reason="检测到外部改名", last_seen_title=before["title"])
+                state.update(locked=True, lock_reason=MANUAL_LOCK_REASON, last_seen_title=before["title"])
                 atomic_json(path, state)
             return {"status": "manual_title", "title": before["title"]}
         if state.get("last_fingerprint") == before["fingerprint"]:
@@ -709,7 +714,7 @@ def _process_conversation(
                 return {"status": "stale_result"}
             if after["title"] != before["title"]:
                 if established:
-                    state.update(locked=True, lock_reason="检测到外部改名", last_seen_title=after["title"])
+                    state.update(locked=True, lock_reason=MANUAL_LOCK_REASON, last_seen_title=after["title"])
                     atomic_json(path, state)
                     return {"status": "manual_title", "title": after["title"]}
                 # 首次建立基线前，宿主异步摘要器可能刚补上普通标题；重算一次以避免首轮丢命名。
@@ -722,13 +727,14 @@ def _process_conversation(
             break
 
         state.update(
-            last_seen_title=before["title"],
             last_turn_id=before["latest_id"],
             scope_key=before["scope_key"],
             updated_at=int(time.time()),
             policy_version=POLICY_VERSION,
             confirmation_skips=state.get("confirmation_skips", 0) + skipped if skipped else 0,
         )
+        if before["title"]:
+            state["last_seen_title"] = before["title"]
         if candidate["action"] == "rename" and candidate["title"] != before["title"]:
             state["pending_title"] = candidate["title"]
             atomic_json(path, state)

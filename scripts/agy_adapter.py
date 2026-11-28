@@ -441,6 +441,10 @@ class AntigravityBackend:
         except (BackendError, sqlite3.Error):
             return None
 
+    @staticmethod
+    def _summary_is_subagent(summary: dict | None) -> bool:
+        return bool(summary and (summary.get("parent_conversation_id") or int(summary.get("nesting_depth") or 0) > 0))
+
     def is_subagent(self, conversation_id: str) -> bool:
         rpc = self.get_rpc(conversation_id)
         if rpc is not None:
@@ -452,10 +456,7 @@ class AntigravityBackend:
                         return True
             except BackendError:
                 pass
-        summary = self.get_summary_safe(conversation_id)
-        if not summary:
-            return False
-        return bool(summary["parent_conversation_id"]) or int(summary["nesting_depth"]) > 0
+        return self._summary_is_subagent(self.get_summary_safe(conversation_id))
 
     def read(self, conversation_id: str, *, transcript_path: str | None = None, cwd: str | None = None) -> dict:
         rpc = self.get_rpc(conversation_id)
@@ -478,9 +479,7 @@ class AntigravityBackend:
             summary_title = str(state_obj.get("summary") or "").strip()
             effective_title = explicit_title or summary_title or (summary["title"] if summary else "")
             tags = [str(t) for t in (meta.get("tags") or [])]
-            is_subagent = bool(meta.get("parentConversationId")) or (
-                bool(summary and (summary["parent_conversation_id"] or int(summary["nesting_depth"]) > 0))
-            )
+            is_subagent = bool(meta.get("parentConversationId")) or self._summary_is_subagent(summary)
             is_ephemeral = (EPHEMERAL_WORKER_TAG in tags) or (explicit_title == EPHEMERAL_WORKER_TITLE)
             project_id = str(meta.get("projectId") or "")
             run_state = str(state_obj.get("runState") or "")
@@ -490,7 +489,7 @@ class AntigravityBackend:
             summary_title = summary["title"] if summary else ""
             effective_title = summary_title
             tags = []
-            is_subagent = bool(summary and (summary["parent_conversation_id"] or int(summary["nesting_depth"]) > 0))
+            is_subagent = self._summary_is_subagent(summary)
             is_ephemeral = False
             project_id = str(summary.get("project_id") or "") if summary else ""
             run_state = ""
