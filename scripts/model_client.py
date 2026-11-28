@@ -233,6 +233,30 @@ def _load_opencode_merged_config(explicit_path: str | None = None) -> tuple[dict
     return oc_cfg, loaded_files
 
 
+def _parse_provider_entry(provider_id: str, raw_cfg: dict | None) -> dict:
+    """统一提取 OpenCode provider 节点中的选项、协议体、默认端点与预设。"""
+    p_cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+    p_opts = p_cfg.get("options") or p_cfg.get("settings") or {}
+    p_opts = p_opts if isinstance(p_opts, dict) else {}
+    defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
+    npm_pkg = str(p_cfg.get("npm") or p_cfg.get("package") or "").strip()
+    wire_api = _NPM_TO_WIRE_API.get(npm_pkg) or defaults.get("wire_api") or "chat_completions"
+    base_url = str(
+        p_opts.get("baseURL")
+        or p_opts.get("baseUrl")
+        or p_cfg.get("api")
+        or defaults.get("base_url")
+        or ""
+    ).strip()
+    return {
+        "p_cfg": p_cfg,
+        "p_opts": p_opts,
+        "defaults": defaults,
+        "wire_api": wire_api,
+        "base_url": base_url,
+    }
+
+
 def _find_opencode_api_key(provider_id: str, p_cfg: dict, p_opts: dict, config: dict) -> tuple[str, list[str]]:
     """按优先级解析 OpenCode API Key，同时返回候选环境变量名清单。"""
     defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
@@ -252,9 +276,7 @@ def _find_opencode_api_key(provider_id: str, p_cfg: dict, p_opts: dict, config: 
     if defaults.get("api_key_env") and defaults["api_key_env"] not in env_candidates:
         env_candidates.append(defaults["api_key_env"])
 
-    api_key = ""
-    if explicit_env:
-        api_key = os.environ.get(explicit_env, "").strip()
+    api_key = os.environ.get(explicit_env, "").strip() if explicit_env else ""
     if not api_key:
         api_key = _resolve_secret_value(raw_inline)
     if not api_key:
@@ -283,30 +305,19 @@ def inspect_opencode_environment(config: dict) -> dict:
         for pid, raw_cfg in providers.items():
             if not isinstance(raw_cfg, dict):
                 continue
-            p_opts = raw_cfg.get("options") or raw_cfg.get("settings") or {}
-            p_opts = p_opts if isinstance(p_opts, dict) else {}
-            defaults = _OPENCODE_PROVIDER_DEFAULTS.get(str(pid).lower(), {})
-            npm_pkg = str(raw_cfg.get("npm") or raw_cfg.get("package") or "").strip()
-            wire_api = _NPM_TO_WIRE_API.get(npm_pkg) or defaults.get("wire_api") or "chat_completions"
-            base_url = str(
-                p_opts.get("baseURL")
-                or p_opts.get("baseUrl")
-                or raw_cfg.get("api")
-                or defaults.get("base_url")
-                or ""
-            ).strip()
-            models_map = raw_cfg.get("models") if isinstance(raw_cfg.get("models"), dict) else {}
+            parsed = _parse_provider_entry(str(pid), raw_cfg)
+            models_map = parsed["p_cfg"].get("models") if isinstance(parsed["p_cfg"].get("models"), dict) else {}
             model_ids = [str(mid).strip() for mid in models_map.keys() if str(mid).strip()]
             for mid in model_ids:
                 full = f"{pid}/{mid}"
                 if full not in suggested_models:
                     suggested_models.append(full)
-            api_key, env_candidates = _find_opencode_api_key(str(pid), raw_cfg, p_opts, config)
+            api_key, env_candidates = _find_opencode_api_key(str(pid), parsed["p_cfg"], parsed["p_opts"], config)
             provider_list.append({
                 "id": str(pid),
-                "name": str(raw_cfg.get("name") or pid),
-                "wire_api": wire_api,
-                "base_url": base_url,
+                "name": str(parsed["p_cfg"].get("name") or pid),
+                "wire_api": parsed["wire_api"],
+                "base_url": parsed["base_url"],
                 "models": model_ids,
                 "env_candidates": env_candidates,
                 "api_key_configured": bool(api_key),
@@ -356,28 +367,19 @@ def resolve_opencode_profile(config: dict) -> dict:
         provider_id, model_id = "openai", raw_model
 
     providers = oc_cfg.get("provider") or oc_cfg.get("providers") or {}
-    p_cfg = providers.get(provider_id) if isinstance(providers, dict) else None
-    p_cfg = p_cfg if isinstance(p_cfg, dict) else {}
-    p_opts = p_cfg.get("options") or p_cfg.get("settings") or {}
-    p_opts = p_opts if isinstance(p_opts, dict) else {}
+    raw_provider = providers.get(provider_id) if isinstance(providers, dict) else None
+    parsed = _parse_provider_entry(provider_id, raw_provider)
+    p_cfg = parsed["p_cfg"]
+    p_opts = parsed["p_opts"]
+    defaults = parsed["defaults"]
     m_cfg = ((p_cfg.get("models") or {}).get(model_id) if isinstance(p_cfg.get("models"), dict) else None) or {}
     m_cfg = m_cfg if isinstance(m_cfg, dict) else {}
 
-    defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
-    npm_pkg = str(p_cfg.get("npm") or p_cfg.get("package") or "").strip()
-
     wire_api = (config.get("opencode_wire_api") or "auto").strip().lower()
     if wire_api == "auto":
-        wire_api = _NPM_TO_WIRE_API.get(npm_pkg) or defaults.get("wire_api") or "chat_completions"
+        wire_api = parsed["wire_api"]
 
-    base_url = (
-        config.get("base_url")
-        or p_opts.get("baseURL")
-        or p_opts.get("baseUrl")
-        or p_cfg.get("api")
-        or defaults.get("base_url")
-        or ""
-    ).strip()
+    base_url = (config.get("base_url") or parsed["base_url"]).strip()
     if not base_url:
         raise BackendError(f"OpenCode provider '{provider_id}' 缺少 base_url；请通过 configure --base-url 指定")
 
@@ -386,9 +388,9 @@ def resolve_opencode_profile(config: dict) -> dict:
         hint_env = config.get("api_key_env") or defaults.get("api_key_env") or "API_KEY"
         raise BackendError(f"OpenCode provider '{provider_id}' 缺少 API Key；请设置环境变量 {hint_env} 或在 opencode.json 配置")
 
-    headers: dict[str, str] = {}
-    if wire_api != "anthropic":
-        headers["User-Agent"] = f"opencode/{_detect_opencode_version(config)}"
+    headers: dict[str, str] = {
+        "User-Agent": f"opencode/{_detect_opencode_version(config)}",
+    }
     for src in (p_opts.get("headers"), m_cfg.get("headers"), config.get("opencode_headers")):
         if isinstance(src, dict):
             for k, v in src.items():
@@ -687,7 +689,7 @@ def _call_opencode(config: dict, system_prompt: str, context: dict, timeout: flo
     api_key = profile["api_key"]
     model_id = profile["model_id"]
     headers = profile["headers"]
-    effort = profile.get("reasoning_effort") or "low"
+    effort = profile.get("reasoning_effort")
 
     if wire_api == "chat_completions":
         return _call_chat_completions(
@@ -854,6 +856,114 @@ def _call_agy_rpc(
             pass
 
 
+def resolve_agy_execution(
+    config: dict,
+    agy_home: Path | None = None,
+    *,
+    rpc_client: LanguageServerClient | None = None,
+) -> tuple[str, object]:
+    """按 agy_mode 统一解析 AGY 执行通道（auto 模式严格优先 RPC，未命中再回退 CLI）。"""
+    mode = (config.get("agy_mode") or "auto").strip().lower()
+    explicit_bin = config.get("agy_bin")
+    cli_bin = shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
+    home = agy_home or resolve_antigravity_home()
+
+    if mode == "cli":
+        if not cli_bin:
+            raise BackendError("已配置 agy_mode=cli 但未找到 agy 可执行文件")
+        return "cli", cli_bin
+
+    rpc = rpc_client or LanguageServerClient.discover(home)
+    if mode == "rpc":
+        if rpc is None:
+            raise BackendError("未检测到运行中的 Antigravity Language Server，无法使用 AGY 内置模型")
+        return "rpc", rpc
+
+    if rpc is not None:
+        return "rpc", rpc
+    if cli_bin:
+        return "cli", cli_bin
+    raise BackendError("未检测到运行中的 Antigravity Language Server，且未找到 agy CLI")
+
+
+def inspect_backend_status(
+    config: dict,
+    *,
+    agy_home: Path | None = None,
+    rpc_client: LanguageServerClient | None = None,
+) -> dict:
+    """统一探测当前配置模型后端的健康与就绪状态，供 doctor 与 MCP App 共用。"""
+    provider = config.get("provider", "agy")
+    if provider == "agy":
+        explicit_bin = config.get("agy_bin")
+        cli_bin = shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
+        try:
+            channel, target = resolve_agy_execution(config, agy_home, rpc_client=rpc_client)
+        except BackendError as exc:
+            return {
+                "provider": "agy",
+                "mode": config.get("agy_mode", "auto"),
+                "agy_cli": cli_bin or "not_found",
+                "ready": False,
+                "error": str(exc),
+                "detail": str(exc),
+            }
+        detail = (
+            f"已连接 Language Server ({target.address}，来源 {target.source})"
+            if channel == "rpc"
+            else f"将使用 CLI ({target})"
+        )
+        return {
+            "provider": "agy",
+            "mode": channel,
+            "model": config.get("model"),
+            "agy_cli": cli_bin or "not_found",
+            "ready": True,
+            "detail": detail,
+        }
+    if provider == "opencode":
+        try:
+            profile = resolve_opencode_profile(config)
+            return {
+                "provider": "opencode",
+                "provider_id": profile["provider_id"],
+                "model_id": profile["model_id"],
+                "wire_api": profile["wire_api"],
+                "base_url": profile["base_url"],
+                "api_key": "configured",
+                "ready": True,
+                "detail": (
+                    f"已解析 {profile['provider_id']}/{profile['model_id']} "
+                    f"[{profile['wire_api']}] -> {profile['base_url']}"
+                ),
+            }
+        except BackendError as exc:
+            return {"provider": "opencode", "ready": False, "error": str(exc), "detail": str(exc)}
+    try:
+        resolve_api_key(config)
+        base_url = config.get("base_url") or (
+            "https://generativelanguage.googleapis.com/v1beta"
+            if provider == "gemini"
+            else "https://api.openai.com/v1"
+        )
+        return {
+            "provider": provider,
+            "model": config.get("model"),
+            "base_url": base_url,
+            "api_key": "configured",
+            "ready": True,
+            "detail": f"凭证环境变量已就绪，目标端点 {base_url}",
+        }
+    except BackendError as exc:
+        return {
+            "provider": provider,
+            "api_key": f"missing ({exc})",
+            "ready": False,
+            "error": str(exc),
+            "detail": str(exc),
+        }
+
+
 def _call_agy(
     config: dict,
     system_prompt: str,
@@ -862,19 +972,10 @@ def _call_agy(
     *,
     rpc_client: LanguageServerClient | None = None,
 ) -> tuple[dict, dict]:
-    mode = (config.get("agy_mode") or "auto").strip().lower()
-    explicit_bin = config.get("agy_bin")
-    cli_bin = shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")
-
-    if mode == "cli":
-        if not cli_bin:
-            raise BackendError("已配置 agy_mode=cli 但未找到 agy 可执行文件")
-        return _call_agy_cli(cli_bin, config.get("model", "flash_lite"), system_prompt, context, timeout)
-
-    if mode == "auto" and explicit_bin and cli_bin:
-        return _call_agy_cli(cli_bin, config.get("model", "flash_lite"), system_prompt, context, timeout)
-
-    return _call_agy_rpc(config, system_prompt, context, timeout, rpc_client=rpc_client)
+    channel, target = resolve_agy_execution(config, rpc_client=rpc_client)
+    if channel == "cli":
+        return _call_agy_cli(str(target), config.get("model", "flash_lite"), system_prompt, context, timeout)
+    return _call_agy_rpc(config, system_prompt, context, timeout, rpc_client=target)
 
 
 def normalize_project_prefix(candidate: dict, context: dict) -> dict:

@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -48,16 +47,40 @@ class TestMcpServerAndPanel(unittest.TestCase):
             self.assertIn("ui/initialize", html)
             self.assertIn("ui/notifications/initialized", html)
             self.assertIn("ui/notifications/host-context-changed", html)
-            self.assertNotRegex(html, r'<script[^>]+src=')
+            self.assertIn("ocHeadersInput", html)
+            self.assertNotIn("tab-conversations", html)
+            self.assertNotRegex(html, r"<script[^>]+src=")
             self.assertNotRegex(html, r'<link[^>]+href="https?:')
 
             tools_resp = server.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
             tools = {t["name"]: t for t in tools_resp["result"]["tools"]}
+            self.assertEqual(
+                set(tools.keys()),
+                {
+                    "open_settings",
+                    "get_title_settings",
+                    "update_title_settings",
+                    "app_get_dashboard",
+                    "app_save_config",
+                    "app_test_model",
+                },
+            )
             open_meta = tools["open_settings"]["_meta"]
             self.assertEqual(open_meta["ui"]["resourceUri"], mcp_server.SETTINGS_URI)
             ep_types = [e["type"] for e in open_meta["com.google.antigravity/ui"]["entrypoints"]]
             self.assertEqual(ep_types, ["aux_pane", "global"])
             self.assertEqual(tools["app_save_config"]["_meta"]["ui"]["visibility"], ["app"])
+
+            update_props = tools["update_title_settings"]["inputSchema"]["properties"]
+            for required_key in (
+                "agy_bin",
+                "opencode_config_path",
+                "opencode_version",
+                "opencode_headers",
+                "max_context_chars",
+                "max_parallel_workers",
+            ):
+                self.assertIn(required_key, update_props)
 
     def test_app_save_config_update_and_secret_redaction(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,21 +105,27 @@ class TestMcpServerAndPanel(unittest.TestCase):
             server = mcp_server.AgyTitleMcpServer(root=root)
 
             with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-env-secret-1234"}, clear=False):
-                save_resp = server.call_tool(
-                    "app_save_config",
+                upd_resp = server.call_tool(
+                    "update_title_settings",
                     {
-                        "patch": {
-                            "provider": "opencode",
-                            "model": "auto",
-                            "opencode_config_path": str(oc_path),
-                            "recent_turns": 4,
-                        }
+                        "provider": "opencode",
+                        "model": "auto",
+                        "opencode_config_path": str(oc_path),
+                        "opencode_version": "1.19.0",
+                        "opencode_headers": {"X-Tag": "custom"},
+                        "max_context_chars": 12000,
+                        "max_parallel_workers": 3,
+                        "recent_turns": 4,
                     },
                 )
-                self.assertFalse(save_resp.get("isError"))
-                sc = save_resp["structuredContent"]
+                self.assertFalse(upd_resp.get("isError"))
+                sc = upd_resp["structuredContent"]
                 self.assertEqual(sc["config"]["provider"], "opencode")
                 self.assertEqual(sc["config"]["model"], "auto")
+                self.assertEqual(sc["config"]["opencode_version"], "1.19.0")
+                self.assertEqual(sc["config"]["opencode_headers"], {"X-Tag": "custom"})
+                self.assertEqual(sc["config"]["max_context_chars"], 12000)
+                self.assertEqual(sc["config"]["max_parallel_workers"], 3)
                 self.assertEqual(sc["config"]["recent_turns"], 4)
 
                 # 确保所有结构化返回文本绝不泄露 API Key 原文
@@ -125,7 +154,7 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 self.assertEqual(reset_resp["structuredContent"]["config"]["provider"], "agy")
                 self.assertEqual(reset_resp["structuredContent"]["config"]["model"], "flash_lite")
 
-    def test_app_test_model_sample_and_conversation_action(self):
+    def test_app_test_model_sample_and_auto_fallback_readiness(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"
             server = mcp_server.AgyTitleMcpServer(root=root)
@@ -141,23 +170,14 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 self.assertEqual(sc["candidate"]["title"], "🧩 登录校验｜时区修复")
                 self.assertEqual(sc["usage"]["total_tokens"], 15)
 
-            cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
-            fake_conv = {
-                "id": cid,
-                "name": "Initial",
-                "cwd": "/repo/app",
-                "turns": [{"id": "1", "messages": [{"role": "user", "text": "fix"}]}],
-                "is_subagent": False,
-            }
-            with patch.object(mcp_server.AntigravityBackend, "read", return_value=fake_conv), \
-                 patch.object(mcp_server.AntigravityBackend, "list_conversations", return_value=[{"id": cid, "title": "Initial"}]):
-                lock_res = server.call_tool("app_conversation_action", {"conversation_id": cid, "action": "lock"})
-                self.assertEqual(lock_res["structuredContent"]["result"]["status"], "locked")
-                self.assertTrue(lock_res["structuredContent"]["conversations"][0]["locked"])
-
-                unlock_res = server.call_tool("app_conversation_action", {"conversation_id": cid, "action": "unlock"})
-                self.assertEqual(unlock_res["structuredContent"]["result"]["status"], "unlocked")
-                self.assertFalse(unlock_res["structuredContent"]["conversations"][0]["locked"])
+            with patch("model_client.LanguageServerClient.discover", return_value=None), \
+                 patch("shutil.which", return_value="C:/bin/agy.exe"):
+                auto_check = server.call_tool(
+                    "app_test_model",
+                    {"draft_config": {"provider": "agy", "agy_mode": "auto"}, "run_sample": False},
+                )
+                self.assertFalse(auto_check.get("isError"))
+                self.assertEqual(auto_check["structuredContent"]["readiness"]["mode"], "cli")
 
     def test_stdio_ndjson_end_to_end_and_install(self):
         with tempfile.TemporaryDirectory() as tmp:

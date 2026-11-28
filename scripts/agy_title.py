@@ -27,7 +27,7 @@ from agy_adapter import (
     workspace_dir_from_uris,
 )
 import file_lock
-from model_client import generate_title, resolve_api_key, resolve_opencode_profile
+from model_client import generate_title, inspect_backend_status
 from usage_ledger import usage_report, usage_scope
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,8 +125,15 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
 
     if "provider" in patch and patch["provider"]:
         new_provider = str(patch["provider"]).strip()
-        if new_provider != current.get("provider") and not str(patch.get("model") or "").strip():
-            next_raw["model"] = _default_model_for_provider(new_provider)
+        if new_provider != current.get("provider"):
+            if not str(patch.get("model") or "").strip():
+                next_raw["model"] = _default_model_for_provider(new_provider)
+            if "base_url" not in patch:
+                next_raw["base_url"] = None
+            if "api_key_env" not in patch:
+                next_raw["api_key_env"] = None
+            if "opencode_wire_api" not in patch:
+                next_raw["opencode_wire_api"] = "auto"
         next_raw["provider"] = new_provider
 
     for key in (
@@ -155,6 +162,8 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
             next_raw[key] = None if val in (None, "", "none") else str(val).strip()
         elif key == "model" and val is not None:
             next_raw[key] = str(val).strip()
+        elif key == "opencode_headers":
+            next_raw[key] = {} if val is None else val
         else:
             next_raw[key] = val
 
@@ -209,8 +218,10 @@ def run_conversation_action(
     *,
     apply: bool = False,
     transcript_path: str | None = None,
+    cwd: str | None = None,
+    wait_for_lock: bool = False,
 ) -> dict:
-    """预览或立即应用单个会话的新标题。"""
+    """预览或立即应用单个会话的新标题，供 worker 与 rename 命令复用。"""
     cid = valid_id(conversation_id)
     backend = AntigravityBackend()
     rpc_client = backend.get_rpc(cid)
@@ -228,6 +239,8 @@ def run_conversation_action(
         config,
         apply=apply,
         transcript_path=transcript_path,
+        cwd=cwd,
+        wait_for_lock=wait_for_lock,
     )
 
 
@@ -538,6 +551,76 @@ def process_conversation(
         return result
 
 
+def _merge_usage(left: dict, right: dict) -> dict:
+    return {key: left.get(key, 0) + right.get(key, 0) for key in left.keys() | right.keys()}
+
+
+def _has_title_conflict(
+    root: Path,
+    conversation_id: str,
+    candidate: dict,
+    scope_key: str,
+    backend: AntigravityBackend,
+    project_id: str,
+) -> list[str]:
+    if candidate.get("action") != "rename":
+        return []
+    return conflicting_titles(
+        root,
+        conversation_id,
+        candidate["title"],
+        scope_key,
+        backend=backend,
+        project_id=project_id,
+    )
+
+
+def _generate_candidate_once(
+    root: Path,
+    conversation_id: str,
+    conv: dict,
+    before: dict,
+    config: dict,
+    state: dict,
+    backend: AntigravityBackend,
+    generator,
+) -> tuple[dict | None, dict, dict, int]:
+    skipped = confirmation_only(conv, state, config)
+    total_usage: dict = {}
+    try:
+        ensure_title_active(conversation_id, root)
+        if skipped:
+            candidate, usage = {
+                "action": "keep",
+                "title": before["title"],
+                "reason": "新增内容仅为确认，保留稳定标题",
+            }, {}
+        else:
+            candidate, usage = generator(before["context"])
+    except ModelSkipped as exc:
+        return {"status": exc.status}, {}, {}, skipped
+
+    total_usage = _merge_usage(total_usage, usage)
+    candidate = validate_candidate(candidate, before["title"])
+    project_id = conv.get("project_id", "")
+    conflicts = _has_title_conflict(root, conversation_id, candidate, before["scope_key"], backend, project_id)
+    if conflicts:
+        try:
+            ensure_title_active(conversation_id, root)
+            candidate, retry_usage = generator({
+                **before["context"],
+                "conflicting_titles": conflicts,
+                "naming_feedback": "候选与已记录任务重名。用对话里真实的项目、模块或内容主题区分；无法区分就保留原名，不编造编号。",
+            })
+        except ModelSkipped as exc:
+            return {"status": exc.status, "usage": total_usage}, {}, total_usage, skipped
+        candidate = validate_candidate(candidate, before["title"])
+        total_usage = _merge_usage(total_usage, retry_usage)
+        if _has_title_conflict(root, conversation_id, candidate, before["scope_key"], backend, project_id):
+            return {"status": "ambiguous_title", "title": before["title"], "usage": total_usage}, {}, total_usage, skipped
+    return None, candidate, total_usage, skipped
+
+
 def _process_conversation(
     backend: AntigravityBackend,
     generator,
@@ -594,59 +677,20 @@ def _process_conversation(
         if state.get("last_fingerprint") == before["fingerprint"]:
             return {"status": "unchanged", "title": before["title"]}
 
-        total_usage: dict = {}
         recomputed = False
         while True:
-            skipped = confirmation_only(conv, state, config)
-            try:
-                ensure_title_active(conversation_id, root)
-                if skipped:
-                    candidate, usage = {
-                        "action": "keep",
-                        "title": before["title"],
-                        "reason": "新增内容仅为确认，保留稳定标题",
-                    }, {}
-                else:
-                    candidate, usage = generator(before["context"])
-            except ModelSkipped as exc:
-                return {"status": exc.status}
-            total_usage = {
-                key: total_usage.get(key, 0) + usage.get(key, 0)
-                for key in total_usage.keys() | usage.keys()
-            }
-            candidate = validate_candidate(candidate, before["title"])
-            conflicts = conflicting_titles(
+            early_exit, candidate, total_usage, skipped = _generate_candidate_once(
                 root,
                 conversation_id,
-                candidate["title"],
-                before["scope_key"],
-                backend=backend,
-                project_id=conv.get("project_id", ""),
+                conv,
+                before,
+                config,
+                state,
+                backend,
+                generator,
             )
-            if candidate["action"] == "rename" and conflicts:
-                try:
-                    ensure_title_active(conversation_id, root)
-                    candidate, retry_usage = generator({
-                        **before["context"],
-                        "conflicting_titles": conflicts,
-                        "naming_feedback": "候选与已记录任务重名。用对话里真实的项目、模块或内容主题区分；无法区分就保留原名，不编造编号。",
-                    })
-                except ModelSkipped as exc:
-                    return {"status": exc.status, "usage": total_usage}
-                candidate = validate_candidate(candidate, before["title"])
-                total_usage = {
-                    key: total_usage.get(key, 0) + retry_usage.get(key, 0)
-                    for key in total_usage.keys() | retry_usage.keys()
-                }
-                if candidate["action"] == "rename" and conflicting_titles(
-                    root,
-                    conversation_id,
-                    candidate["title"],
-                    before["scope_key"],
-                    backend=backend,
-                    project_id=conv.get("project_id", ""),
-                ):
-                    return {"status": "ambiguous_title", "title": before["title"], "usage": total_usage}
+            if early_exit is not None:
+                return early_exit
 
             result = {"status": "preview", **candidate, "usage": total_usage}
             if skipped:
@@ -749,36 +793,8 @@ def doctor(root: Path, config: dict, conversation_id: str | None = None) -> dict
             if rpc is not None
             else {"status": "not_found"}
         ),
+        "model_backend": inspect_backend_status(config, agy_home=agy_home, rpc_client=rpc),
     }
-    provider = config.get("provider", "agy")
-    if provider == "agy":
-        cli_bin = shutil.which(config["agy_bin"]) if config.get("agy_bin") else shutil.which("agy")
-        output["model_backend"] = {
-            "provider": "agy",
-            "mode": config.get("agy_mode", "auto"),
-            "agy_cli": cli_bin or "not_found",
-            "ready": bool(rpc is not None or cli_bin),
-        }
-    elif provider == "opencode":
-        try:
-            profile = resolve_opencode_profile(config)
-            output["model_backend"] = {
-                "provider": "opencode",
-                "provider_id": profile["provider_id"],
-                "model_id": profile["model_id"],
-                "wire_api": profile["wire_api"],
-                "base_url": profile["base_url"],
-                "api_key": "configured",
-                "ready": True,
-            }
-        except BackendError as exc:
-            output["model_backend"] = {"provider": "opencode", "ready": False, "error": str(exc)}
-    else:
-        try:
-            resolve_api_key(config)
-            output["model_backend"] = {"provider": provider, "api_key": "configured", "ready": True}
-        except BackendError as exc:
-            output["model_backend"] = {"provider": provider, "api_key": f"missing ({exc})", "ready": False}
 
     plugin_dir = Path.home() / ".gemini" / "config" / "plugins" / "agy-title"
     output["plugin_installed"] = (plugin_dir / "hooks.json").is_file() and (plugin_dir / "plugin.json").is_file()
@@ -876,10 +892,7 @@ def _default_model_for_provider(provider: str) -> str:
     }[provider]
 
 
-def main() -> int:
-    for stream in (sys.stdin, sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8")
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="独立模型驱动的 Antigravity 话题命名")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("hook", help="读取 Stop Hook stdin；派生后台 Worker 并立即返回空 JSON")
@@ -911,7 +924,83 @@ def main() -> int:
         if name == "rename":
             p.add_argument("--apply", action="store_true", help="写入；省略时只预览")
             p.add_argument("--transcript", help="显式指定 transcript(.jsonl/_full.jsonl) 路径")
-    args = parser.parse_args()
+    return parser
+
+
+def _handle_hook_command(root: Path, config: dict) -> int:
+    if os.environ.get("AGY_TITLE_WORKER") == "1" or not config["enabled"]:
+        print("{}")
+        return 0
+    raw = sys.stdin.read(1024 * 1024).strip()
+    if not raw:
+        print("{}")
+        return 0
+    event = json.loads(raw)
+    if (
+        event.get("hookEventName") != "Stop"
+        or event.get("continuationActive")
+        or event.get("terminationReason") not in (None, "", "NO_TOOL_CALL")
+        or EPHEMERAL_MARKER in str(event.get("lastUserInput") or "")
+    ):
+        print("{}")
+        return 0
+    valid_id(event["conversationId"])
+    spawn_detached_worker(event, root)
+    print("{}")
+    return 0
+
+
+def _handle_worker_command(root: Path, config: dict, event_file: str) -> int:
+    event_path = Path(event_file)
+    try:
+        event = json.loads(event_path.read_text(encoding="utf-8"))
+    finally:
+        try:
+            event_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    cwd = event.get("cwd") or workspace_dir_from_uris(json.dumps(event.get("workspacePaths") or []))
+    res = run_conversation_action(
+        root,
+        config,
+        event["conversationId"],
+        apply=True,
+        transcript_path=event.get("transcriptPath"),
+        cwd=cwd,
+        wait_for_lock=True,
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _build_configure_patch(args: argparse.Namespace) -> dict:
+    if args.command in ("pause", "resume"):
+        return {"enabled": args.command == "resume"}
+    mapping = (
+        ("provider", "provider"),
+        ("model", "model"),
+        ("base_url", "base_url"),
+        ("api_key_env", "api_key_env"),
+        ("agy_mode", "agy_mode"),
+        ("agy_bin", "agy_bin"),
+        ("opencode_wire_api", "opencode_wire_api"),
+        ("opencode_config", "opencode_config_path"),
+        ("opencode_version", "opencode_version"),
+        ("reasoning_effort", "reasoning_effort"),
+        ("timeout", "model_timeout_seconds"),
+    )
+    return {
+        cfg_key: getattr(args, attr)
+        for attr, cfg_key in mapping
+        if getattr(args, attr) is not None
+    }
+
+
+def main() -> int:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    args = _build_parser().parse_args()
     root = data_dir()
     is_hook = args.command == "hook"
     try:
@@ -919,88 +1008,11 @@ def main() -> int:
             raise BackendError("需要 Python 3.10 或更新版本")
         config = load_config(root)
         if is_hook:
-            if os.environ.get("AGY_TITLE_WORKER") == "1" or not config["enabled"]:
-                print("{}")
-                return 0
-            raw = sys.stdin.read(1024 * 1024).strip()
-            if not raw:
-                print("{}")
-                return 0
-            event = json.loads(raw)
-            if (
-                event.get("hookEventName") != "Stop"
-                or event.get("continuationActive")
-                or event.get("terminationReason") not in (None, "", "NO_TOOL_CALL")
-                or EPHEMERAL_MARKER in str(event.get("lastUserInput") or "")
-            ):
-                print("{}")
-                return 0
-            valid_id(event["conversationId"])
-            spawn_detached_worker(event, root)
-            print("{}")
-            return 0
+            return _handle_hook_command(root, config)
         if args.command == "worker":
-            event_path = Path(args.event_file)
-            try:
-                event = json.loads(event_path.read_text(encoding="utf-8"))
-            finally:
-                try:
-                    event_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            cid = valid_id(event["conversationId"])
-            cwd = event.get("cwd") or (
-                workspace_dir_from_uris(json.dumps(event.get("workspacePaths") or []))
-            )
-            backend = AntigravityBackend()
-            rpc_client = backend.get_rpc(cid)
-            res = process_conversation(
-                backend,
-                lambda ctx: limited_title(
-                    root,
-                    config,
-                    ctx,
-                    before_model=lambda: ensure_title_active(cid, root),
-                    rpc_client=rpc_client,
-                ),
-                cid,
-                root,
-                config,
-                apply=True,
-                transcript_path=event.get("transcriptPath"),
-                cwd=cwd,
-                wait_for_lock=True,
-            )
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-            return 0
+            return _handle_worker_command(root, config, args.event_file)
         if args.command in ("pause", "resume", "configure"):
-            patch: dict = {}
-            if args.command in ("pause", "resume"):
-                patch["enabled"] = args.command == "resume"
-            else:
-                if args.provider:
-                    patch["provider"] = args.provider
-                if args.model:
-                    patch["model"] = args.model
-                if args.base_url is not None:
-                    patch["base_url"] = args.base_url
-                if args.api_key_env is not None:
-                    patch["api_key_env"] = args.api_key_env
-                if args.agy_mode is not None:
-                    patch["agy_mode"] = args.agy_mode
-                if args.agy_bin is not None:
-                    patch["agy_bin"] = args.agy_bin
-                if args.opencode_wire_api is not None:
-                    patch["opencode_wire_api"] = args.opencode_wire_api
-                if args.opencode_config is not None:
-                    patch["opencode_config_path"] = args.opencode_config
-                if args.opencode_version is not None:
-                    patch["opencode_version"] = args.opencode_version
-                if args.reasoning_effort is not None:
-                    patch["reasoning_effort"] = args.reasoning_effort
-                if args.timeout is not None:
-                    patch["model_timeout_seconds"] = args.timeout
-            print(json.dumps(update_config(root, patch), ensure_ascii=False, indent=2))
+            print(json.dumps(update_config(root, _build_configure_patch(args)), ensure_ascii=False, indent=2))
             return 0
         if args.command == "status":
             threads = list((root / "threads").glob("*.json")) if (root / "threads").is_dir() else []

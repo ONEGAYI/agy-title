@@ -453,7 +453,6 @@
 
   <div class="tabs" role="tablist">
     <button class="tab-btn active" data-tab="model" role="tab" type="button">模型设置</button>
-    <button class="tab-btn" data-tab="conversations" role="tab" type="button">会话管理</button>
     <button class="tab-btn" data-tab="usage" role="tab" type="button">状态与用量</button>
   </div>
 
@@ -567,6 +566,10 @@
             <label for="ocConfigPathInput">自定义 opencode.json(c) 路径（可选）</label>
             <input id="ocConfigPathInput" type="text" placeholder="留空自动探测 XDG / ~/.config/opencode" />
           </div>
+          <div class="field" style="grid-column: 1 / -1;">
+            <label for="ocHeadersInput">自定义请求头 JSON（opencode_headers，可选）</label>
+            <input id="ocHeadersInput" type="text" placeholder='如 {"X-Custom-Tag": "agy-title"}，留空为 {}' />
+          </div>
         </div>
       </div>
 
@@ -642,23 +645,7 @@
     </div>
   </section>
 
-  <!-- Tab 2: 会话管理 -->
-  <section id="tab-conversations" class="panel">
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <div class="card-title">会话标题与锁定管理</div>
-          <div class="card-desc">直接对当前或历史会话执行预览、立即重命名或固定标题（手动改名会自动锁定）。</div>
-        </div>
-        <button id="reloadConvsBtn" class="btn" type="button">刷新会话</button>
-      </div>
-      <input id="convFilterInput" type="text" placeholder="按标题或会话 ID 过滤…" />
-      <div id="convActionResult" class="banner hidden"></div>
-      <div id="convList" class="conv-list"></div>
-    </div>
-  </section>
-
-  <!-- Tab 3: 状态与用量 -->
+  <!-- Tab 2: 状态与用量 -->
   <section id="tab-usage" class="panel">
     <div class="card">
       <div class="card-title">插件环境诊断 (Doctor)</div>
@@ -796,25 +783,13 @@
     draft: null,
     dirty: false,
     activeTab: "model",
-    conversations: [],
     receivedToolResult: false,
   };
 
   const $ = (id) => document.getElementById(id);
 
-  function showGlobalAlert(msg, kind = "info") {
-    const el = $("globalAlert");
-    if (!msg) {
-      el.className = "banner hidden";
-      el.textContent = "";
-      return;
-    }
-    el.className = `banner ${kind}`;
-    el.textContent = msg;
-  }
-
-  function showTestResult(msg, kind = "info") {
-    const el = $("testResultBox");
+  function showBanner(elId, msg, kind = "info") {
+    const el = $(elId);
     if (!msg) {
       el.className = "banner hidden";
       el.textContent = "";
@@ -894,6 +869,9 @@
       $("ocKeyEnvInput").value = d.api_key_env || "";
       $("ocVersionInput").value = d.opencode_version || "";
       $("ocConfigPathInput").value = d.opencode_config_path || "";
+      $("ocHeadersInput").value = (d.opencode_headers && Object.keys(d.opencode_headers).length)
+        ? JSON.stringify(d.opencode_headers)
+        : "";
       updateEnvStatusLabel("ocKeyStatus", d.api_key_env);
       document.querySelectorAll("#opencodePresets .chip").forEach((c) => {
         c.classList.toggle("selected", c.dataset.model === d.model);
@@ -960,7 +938,6 @@
     }
 
     renderDoctorAndUsage();
-    renderConversations();
   }
 
   function renderDoctorAndUsage() {
@@ -1011,52 +988,6 @@
     }
   }
 
-  function renderConversations() {
-    const filter = ($("convFilterInput").value || "").trim().toLowerCase();
-    const list = (state.conversations || []).filter((c) => {
-      if (!filter) return true;
-      return (c.title || "").toLowerCase().includes(filter) || (c.id || "").toLowerCase().includes(filter);
-    });
-    const el = $("convList");
-    if (!list.length) {
-      el.innerHTML = `<div class="card-desc">未找到匹配的非子代理会话。</div>`;
-      return;
-    }
-    el.innerHTML = "";
-    for (const c of list) {
-      const row = document.createElement("div");
-      row.className = "conv-row";
-      const lockBadge = c.locked
-        ? `<span class="badge warn">已锁定${c.lock_reason ? " · " + escapeHtml(c.lock_reason) : ""}</span>`
-        : `<span class="badge ok">自动命名</span>`;
-      row.innerHTML = `
-        <div class="conv-main">
-          <div class="conv-title">${escapeHtml(c.title || "(无标题)")}</div>
-          <div class="conv-meta">
-            ${lockBadge}
-            <span class="mono">${escapeHtml(c.id.slice(0, 8))}</span>
-            <span>来源: ${escapeHtml(c.source || "-")}</span>
-            ${c.step_count ? `<span>步数: ${c.step_count}</span>` : ""}
-          </div>
-        </div>
-        <div class="btn-row"></div>
-      `;
-      const btns = row.querySelector(".btn-row");
-      const addAction = (label, action, primary = false) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = primary ? "btn primary" : "btn";
-        b.textContent = label;
-        b.addEventListener("click", () => handleConvAction(c.id, action, b));
-        btns.appendChild(b);
-      };
-      addAction("预览", "preview");
-      addAction("立即重命名", "apply", true);
-      addAction(c.locked ? "解锁" : "固定锁定", c.locked ? "unlock" : "lock");
-      el.appendChild(row);
-    }
-  }
-
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (ch) => (
       { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
@@ -1066,60 +997,29 @@
   function applyDashboard(dash) {
     state.dashboard = dash;
     state.draft = JSON.parse(JSON.stringify(dash.config));
-    if (Array.isArray(dash.conversations)) {
-      state.conversations = dash.conversations;
-    }
     markDirty(false);
     renderHeaderAndMeta();
     syncDraftToForm();
-    if (dash.initial_section && ["model", "conversations", "usage"].includes(dash.initial_section)) {
+    if (dash.initial_section && ["model", "usage"].includes(dash.initial_section)) {
       setActiveTab(dash.initial_section);
     } else {
       bridge.reportSize();
     }
   }
 
-  async function refreshDashboard(includeConvs = true) {
+  async function refreshDashboard() {
     try {
-      const res = await bridge.callServerTool("app_get_dashboard", {
-        include_conversations: includeConvs,
-        limit: 30,
-      });
+      const res = await bridge.callServerTool("app_get_dashboard", {});
       if (res.structuredContent) {
         applyDashboard(res.structuredContent);
       }
-      showGlobalAlert("");
+      showBanner("globalAlert", "");
     } catch (err) {
-      showGlobalAlert(`加载面板状态失败: ${err.message}`, "err");
+      showBanner("globalAlert", `加载面板状态失败: ${err.message}`, "err");
     }
   }
 
-  async function handleConvAction(cid, action, btn) {
-    const box = $("convActionResult");
-    btn.disabled = true;
-    try {
-      const res = await bridge.callServerTool("app_conversation_action", {
-        conversation_id: cid,
-        action,
-      });
-      const sc = res.structuredContent || {};
-      if (Array.isArray(sc.conversations)) {
-        state.conversations = sc.conversations;
-        renderConversations();
-      }
-      const r = sc.result || {};
-      box.className = "banner info";
-      box.textContent = `会话 ${cid.slice(0, 8)} 操作 [${action}] 结果: status=${r.status || "-"}${r.title ? " | 标题: " + r.title : ""}${r.reason ? " | " + r.reason : ""}`;
-    } catch (err) {
-      box.className = "banner err";
-      box.textContent = `会话操作失败: ${err.message}`;
-    } finally {
-      btn.disabled = false;
-      bridge.reportSize();
-    }
-  }
-
-  function readFormIntoDraft() {
+  function readFormIntoDraft(strict = false) {
     const d = state.draft;
     if (!d) return;
     if (d.provider === "agy") {
@@ -1133,6 +1033,20 @@
       d.api_key_env = $("ocKeyEnvInput").value.trim() || null;
       d.opencode_version = $("ocVersionInput").value.trim() || null;
       d.opencode_config_path = $("ocConfigPathInput").value.trim() || null;
+      const rawHeaders = $("ocHeadersInput").value.trim();
+      if (!rawHeaders) {
+        d.opencode_headers = {};
+      } else {
+        try {
+          const parsed = JSON.parse(rawHeaders);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("opencode_headers 必须是 JSON 对象");
+          }
+          d.opencode_headers = parsed;
+        } catch (err) {
+          if (strict) throw new Error(`自定义请求头格式错误: ${err.message}`);
+        }
+      }
     } else {
       d.model = $("directModelInput").value.trim();
       d.base_url = $("directBaseUrlInput").value.trim() || null;
@@ -1151,9 +1065,7 @@
       btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
     });
 
-    $("refreshBtn").addEventListener("click", () => refreshDashboard(true));
-    $("reloadConvsBtn").addEventListener("click", () => refreshDashboard(true));
-    $("convFilterInput").addEventListener("input", renderConversations);
+    $("refreshBtn").addEventListener("click", () => refreshDashboard());
 
     $("enabledToggle").addEventListener("click", () => {
       if (!state.draft) return;
@@ -1171,7 +1083,8 @@
           state.draft.model = defaultModelFor(nextP);
           state.draft.base_url = null;
           state.draft.api_key_env = null;
-          showTestResult("");
+          state.draft.opencode_wire_api = "auto";
+          showBanner("testResultBox", "");
           markDirty();
           syncDraftToForm();
         }
@@ -1201,12 +1114,12 @@
 
     [
       "agyModelInput", "agyModeSelect", "agyBinInput",
-      "ocModelInput", "ocWireSelect", "ocBaseUrlInput", "ocKeyEnvInput", "ocVersionInput", "ocConfigPathInput",
+      "ocModelInput", "ocWireSelect", "ocBaseUrlInput", "ocKeyEnvInput", "ocVersionInput", "ocConfigPathInput", "ocHeadersInput",
       "directModelInput", "directBaseUrlInput", "directKeyEnvInput",
       "effortSelect", "turnsInput", "charsInput", "timeoutInput", "workersInput"
     ].forEach((id) => {
       const handler = () => {
-        readFormIntoDraft();
+        readFormIntoDraft(false);
         markDirty();
         if (id === "ocKeyEnvInput") updateEnvStatusLabel("ocKeyStatus", $("ocKeyEnvInput").value);
         if (id === "directKeyEnvInput") updateEnvStatusLabel("directKeyStatus", $("directKeyEnvInput").value);
@@ -1218,16 +1131,21 @@
     });
 
     $("saveBtn").addEventListener("click", async () => {
-      readFormIntoDraft();
+      try {
+        readFormIntoDraft(true);
+      } catch (err) {
+        showBanner("testResultBox", err.message, "err");
+        return;
+      }
       $("saveBtn").disabled = true;
       try {
         const res = await bridge.callServerTool("app_save_config", { patch: state.draft });
         if (res.structuredContent) {
           applyDashboard(res.structuredContent);
         }
-        showTestResult("配置已保存到 config.json 并实时生效。", "ok");
+        showBanner("testResultBox", "配置已保存到 config.json 并实时生效。", "ok");
       } catch (err) {
-        showTestResult(`保存失败: ${err.message}`, "err");
+        showBanner("testResultBox", `保存失败: ${err.message}`, "err");
       } finally {
         $("saveBtn").disabled = false;
       }
@@ -1240,19 +1158,24 @@
         if (res.structuredContent) {
           applyDashboard(res.structuredContent);
         }
-        showTestResult("已恢复默认配置（AGY 内置 flash_lite）。", "info");
+        showBanner("testResultBox", "已恢复默认配置（AGY 内置 flash_lite）。", "info");
       } catch (err) {
-        showTestResult(`重置失败: ${err.message}`, "err");
+        showBanner("testResultBox", `重置失败: ${err.message}`, "err");
       } finally {
         $("resetBtn").disabled = false;
       }
     });
 
     const runModelTest = async (runSample) => {
-      readFormIntoDraft();
+      try {
+        readFormIntoDraft(true);
+      } catch (err) {
+        showBanner("testResultBox", err.message, "err");
+        return;
+      }
       $("checkDraftBtn").disabled = true;
       $("testSampleBtn").disabled = true;
-      showTestResult(runSample ? "正在发送样本对话到选定模型进行实机命名测试…" : "正在校验当前配置与凭证…", "info");
+      showBanner("testResultBox", runSample ? "正在发送样本对话到选定模型进行实机命名测试…" : "正在校验当前配置与凭证…", "info");
       try {
         const res = await bridge.callServerTool("app_test_model", {
           draft_config: state.draft,
@@ -1262,15 +1185,16 @@
         if (runSample) {
           const cand = sc.candidate || {};
           const tok = (sc.usage && sc.usage.total_tokens) ? ` · ${sc.usage.total_tokens} tokens` : "";
-          showTestResult(
+          showBanner(
+            "testResultBox",
             `测试成功（${sc.elapsed_ms} ms${tok}）-> action=${cand.action}, title="${cand.title || ""}" (${cand.reason || ""})`,
             "ok"
           );
         } else {
-          showTestResult(`校验通过：${(sc.readiness && sc.readiness.detail) || "就绪"}`, "ok");
+          showBanner("testResultBox", `校验通过：${(sc.readiness && sc.readiness.detail) || "就绪"}`, "ok");
         }
       } catch (err) {
-        showTestResult(`测试失败：${err.message}`, "err");
+        showBanner("testResultBox", `测试失败：${err.message}`, "err");
       } finally {
         $("checkDraftBtn").disabled = false;
         $("testSampleBtn").disabled = false;
@@ -1308,14 +1232,14 @@
       bridge.reportSize();
       setTimeout(() => {
         if (!state.receivedToolResult) {
-          refreshDashboard(true);
+          refreshDashboard();
         }
       }, 180);
     } catch (err) {
       if (window.__MOCK_DASHBOARD__) {
         applyDashboard(window.__MOCK_DASHBOARD__);
       } else {
-        showGlobalAlert(`未能连接 Antigravity MCP App Host：${err.message}`, "warn");
+        showBanner("globalAlert", `未能连接 Antigravity MCP App Host：${err.message}`, "warn");
       }
     }
   })();

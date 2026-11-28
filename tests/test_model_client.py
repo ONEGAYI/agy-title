@@ -93,7 +93,7 @@ class TestModelClient(unittest.TestCase):
                 with usage_scope(root, "naming", "conv-1"):
                     res, usage = model_client.generate_title(config, context, plugin_root, rpc_client=fake_rpc)
 
-            self.assertEqual(res["title"], "🧩 内置模型调用" if False else "🧩 agy-title｜内置模型调用")
+            self.assertEqual(res["title"], "🧩 agy-title｜内置模型调用")
             self.assertEqual(usage["total_tokens"], 520)
             self.assertEqual(len(fake_rpc.created), 1)
             self.assertEqual(fake_rpc.created[0]["tags"], [EPHEMERAL_WORKER_TAG])
@@ -131,6 +131,29 @@ class TestModelClient(unittest.TestCase):
         self.assertEqual(res["title"], "🧩 agy CLI｜集成测试")
         self.assertEqual(usage["total_tokens"], 40)
         self.assertEqual(mock_run.call_args.kwargs["env"]["AGY_TITLE_WORKER"], "1")
+
+        # auto 模式应优先 RPC；仅当无可用 RPC 时回退到 PATH 中的 agy CLI
+        auto_cfg = {"provider": "agy", "model": "flash_lite", "agy_mode": "auto", "model_timeout_seconds": 15}
+        with patch.object(model_client.LanguageServerClient, "discover", return_value=None), \
+             patch("shutil.which", return_value="C:/bin/agy.exe"), \
+             patch("subprocess.run", return_value=FakeProc()) as mock_auto:
+            res_auto, _ = model_client.generate_title(auto_cfg, context, plugin_root)
+        self.assertEqual(res_auto["title"], "🧩 agy CLI｜集成测试")
+        self.assertEqual(mock_auto.call_args[0][0][0], "C:/bin/agy.exe")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agy_home = Path(tmp) / "agy_home"
+            fake_rpc = _FakeRPC(
+                agy_home,
+                json.dumps({"action": "rename", "title": "🧩 RPC｜优先命中", "reason": "ok"}, ensure_ascii=False),
+            )
+            auto_with_bin = {**auto_cfg, "agy_bin": "agy"}
+            with patch.dict(os.environ, {"AGY_TITLE_HOME": str(agy_home)}), \
+                 patch.object(model_client.LanguageServerClient, "discover", return_value=fake_rpc), \
+                 patch("shutil.which", return_value="C:/bin/agy.exe"), \
+                 patch("subprocess.run", side_effect=AssertionError("auto 模式有可用 RPC 时不应抢先走 CLI")):
+                res_rpc, _ = model_client.generate_title(auto_with_bin, context, plugin_root)
+            self.assertEqual(res_rpc["title"], "🧩 RPC｜优先命中")
 
     def test_opencode_profile_and_four_wire_apis(self):
         plugin_root = Path(__file__).resolve().parents[1]
@@ -178,6 +201,7 @@ class TestModelClient(unittest.TestCase):
                 "model": "auto",
                 "opencode_config_path": str(oc_path),
                 "opencode_version": "1.18.18",
+                "reasoning_effort": "low",
                 "model_timeout_seconds": 15,
             }
             with patch.dict(os.environ, {"TEST_OC_DS_KEY": "sk-test-123"}), \
@@ -189,6 +213,25 @@ class TestModelClient(unittest.TestCase):
             self.assertEqual(calls[1].full_url, "https://api.deepseek.com/chat/completions")
             self.assertEqual(calls[1].headers["User-agent"], "opencode/1.18.18")
             self.assertEqual(calls[1].headers["X-custom-client"], "my-tag")
+
+            # 未设置 reasoning_effort 时不应强行注入 reasoning_effort
+            cfg_no_effort = {
+                "provider": "opencode",
+                "model": "auto",
+                "opencode_config_path": str(oc_path),
+                "opencode_version": "1.18.18",
+                "reasoning_effort": None,
+                "model_timeout_seconds": 15,
+            }
+            no_effort_payload = _FakeHTTPResponse({
+                "choices": [{"message": {"content": json.dumps({"action": "rename", "title": "⚙️ OpenCode｜默认无推理参数", "reason": "ok"}, ensure_ascii=False)}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+            })
+            with patch.dict(os.environ, {"TEST_OC_DS_KEY": "sk-test-123"}), \
+                 patch("urllib.request.urlopen", return_value=no_effort_payload) as mock_plain:
+                model_client.generate_title(cfg_no_effort, context, plugin_root)
+            sent_plain = json.loads(mock_plain.call_args[0][0].data.decode("utf-8"))
+            self.assertNotIn("reasoning_effort", sent_plain)
 
             # 2) OpenAI Responses API 请求体
             cfg_resp = {
@@ -235,7 +278,7 @@ class TestModelClient(unittest.TestCase):
             req_ant = mock_ant.call_args[0][0]
             self.assertEqual(req_ant.full_url, "https://proxy.example.com/v1/messages")
             self.assertEqual(req_ant.headers["X-api-key"], "sk-ant-123")
-            self.assertNotIn("User-agent", req_ant.headers)
+            self.assertEqual(req_ant.headers["User-agent"], "opencode/1.18.18")
 
             # 4) 同时存在 opencode.json 与空 opencode.jsonc 时应深合并而不丢失配置
             xdg_dir = Path(tmp) / "xdg"

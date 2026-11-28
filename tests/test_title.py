@@ -203,6 +203,28 @@ class TestTitleLogic(unittest.TestCase):
             self.assertEqual(stdout.getvalue().strip(), "{}")
             mock_spawn.assert_not_called()
 
+    def test_update_config_clears_cross_provider_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg1 = agy_title.update_config(
+                root,
+                {
+                    "provider": "openai_compat",
+                    "model": "gpt-4o-mini",
+                    "base_url": "https://proxy.example.com/v1",
+                    "api_key_env": "MY_CUSTOM_KEY",
+                },
+            )
+            self.assertEqual(cfg1["base_url"], "https://proxy.example.com/v1")
+            self.assertEqual(cfg1["api_key_env"], "MY_CUSTOM_KEY")
+
+            cfg2 = agy_title.update_config(root, {"provider": "opencode"})
+            self.assertEqual(cfg2["provider"], "opencode")
+            self.assertEqual(cfg2["model"], "auto")
+            self.assertIsNone(cfg2["base_url"])
+            self.assertIsNone(cfg2["api_key_env"])
+            self.assertEqual(cfg2["opencode_wire_api"], "auto")
+
 
 if __name__ == "__main__":
     unittest.main()

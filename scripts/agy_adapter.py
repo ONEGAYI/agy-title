@@ -34,7 +34,7 @@ class ModelSkipped(BackendError):
 
 
 def resolve_antigravity_home() -> Path:
-    override = os.environ.get("AGY_TITLE_HOME") or os.environ.get("AGV_TITLE_AGV_HOME")
+    override = os.environ.get("AGY_TITLE_HOME")
     if override:
         return Path(override).expanduser()
     app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR")
@@ -155,104 +155,6 @@ def extract_last_planner_response(transcript_path: Path) -> tuple[str, dict]:
                     "total_tokens": in_tok + out_tok,
                 }
     return last_text, last_usage
-
-
-def _encode_varint(value: int) -> bytes:
-    out = bytearray()
-    while True:
-        byte = value & 0x7F
-        value >>= 7
-        if value:
-            out.append(byte | 0x80)
-        else:
-            out.append(byte)
-            return bytes(out)
-
-
-def _read_varint(buf: bytes, pos: int) -> tuple[int, int]:
-    val, shift = 0, 0
-    while pos < len(buf):
-        b = buf[pos]
-        pos += 1
-        val |= (b & 0x7F) << shift
-        if not (b & 0x80):
-            return val, pos
-        shift += 7
-    raise ValueError("Truncated varint in protobuf")
-
-
-def _skip_field(buf: bytes, pos: int, wire_type: int) -> int:
-    if wire_type == 0:
-        _, pos = _read_varint(buf, pos)
-        return pos
-    if wire_type == 1:
-        return pos + 8
-    if wire_type == 2:
-        length, pos = _read_varint(buf, pos)
-        return pos + length
-    if wire_type == 5:
-        return pos + 4
-    raise ValueError(f"Unsupported protobuf wire type: {wire_type}")
-
-
-def _patch_field1_string(buf: bytes, new_text: str) -> bytes:
-    """无损替换 protobuf 消息中 field 1 (string) 的值，保持其余字段原样不变。"""
-    encoded = new_text.encode("utf-8")
-    new_field1 = b"\x0a" + _encode_varint(len(encoded)) + encoded
-    out = bytearray()
-    pos = 0
-    replaced = False
-    while pos < len(buf):
-        start = pos
-        tag, pos = _read_varint(buf, pos)
-        fn, wt = tag >> 3, tag & 7
-        end = _skip_field(buf, pos, wt)
-        if fn == 1 and wt == 2:
-            if not replaced:
-                out.extend(new_field1)
-                replaced = True
-        else:
-            out.extend(buf[start:end])
-        pos = end
-    if not replaced:
-        return new_field1 + bytes(out)
-    return bytes(out)
-
-
-def patch_raw_summary_title(blob: bytes | None, new_title: str) -> bytes | None:
-    """更新 raw_summary protobuf 中顶层 field 1 与嵌套 field 15.1 的标题。"""
-    if not blob:
-        return blob
-    encoded = new_title.encode("utf-8")
-    new_field1 = b"\x0a" + _encode_varint(len(encoded)) + encoded
-    out = bytearray()
-    pos = 0
-    replaced_top = False
-    while pos < len(blob):
-        start = pos
-        tag, pos = _read_varint(blob, pos)
-        fn, wt = tag >> 3, tag & 7
-        if fn == 1 and wt == 2:
-            length, val_start = _read_varint(blob, pos)
-            pos = val_start + length
-            if not replaced_top:
-                out.extend(new_field1)
-                replaced_top = True
-        elif fn == 15 and wt == 2:
-            length, val_start = _read_varint(blob, pos)
-            nested = blob[val_start:val_start + length]
-            pos = val_start + length
-            patched_nested = _patch_field1_string(nested, new_title)
-            out.extend(_encode_varint((15 << 3) | 2))
-            out.extend(_encode_varint(len(patched_nested)))
-            out.extend(patched_nested)
-        else:
-            end = _skip_field(blob, pos, wt)
-            out.extend(blob[start:end])
-            pos = end
-    if not replaced_top:
-        return new_field1 + bytes(out)
-    return bytes(out)
 
 
 def workspace_dir_from_uris(workspace_uris: str) -> str:
@@ -500,15 +402,13 @@ class AntigravityBackend:
             self._cached_rpc = client
         return client
 
-    def _connect(self, *, readonly: bool = True) -> sqlite3.Connection:
+    def _connect(self) -> sqlite3.Connection:
         if not self.db_path.is_file():
             raise BackendError(f"未找到 Antigravity 会话数据库: {self.db_path}")
-        if readonly:
-            return sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True, timeout=10)
-        return sqlite3.connect(str(self.db_path), timeout=10)
+        return sqlite3.connect(f"file:{self.db_path.as_posix()}?mode=ro", uri=True, timeout=10)
 
     def get_summary(self, conversation_id: str) -> dict | None:
-        with closing(self._connect(readonly=True)) as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 """
                 SELECT conversation_id, title, preview, step_count, workspace_uris,
@@ -630,88 +530,6 @@ class AntigravityBackend:
             if title:
                 titles[cid] = title
         return titles
-
-    def list_conversations(self, *, project_id: str | None = None, limit: int = 30) -> list[dict]:
-        """列出可见的非子代理/非临时会话，优先结合 RPC 与本地 SQLite 元数据。"""
-        items_by_id: dict[str, dict] = {}
-        if self.db_path.is_file():
-            try:
-                with closing(self._connect(readonly=True)) as conn:
-                    rows = conn.execute(
-                        """
-                        SELECT conversation_id, title, step_count, parent_conversation_id,
-                               nesting_depth, status, last_modified_time, project_id, workspace_uris
-                        FROM conversation_summaries
-                        ORDER BY last_modified_time DESC
-                        LIMIT ?
-                        """,
-                        (max(limit * 3, 100),),
-                    ).fetchall()
-                for row in rows:
-                    cid = str(row[0] or "").strip()
-                    title = str(row[1] or "").strip()
-                    parent_id = str(row[3] or "").strip()
-                    depth = int(row[4] or 0)
-                    proj = str(row[7] or "").strip()
-                    if not cid or parent_id or depth > 0 or title == EPHEMERAL_WORKER_TITLE:
-                        continue
-                    if project_id and proj != project_id:
-                        continue
-                    items_by_id[cid] = {
-                        "id": cid,
-                        "title": title,
-                        "explicit_title": "",
-                        "summary_title": title,
-                        "step_count": int(row[2] or 0),
-                        "status": str(row[5] or ""),
-                        "updated_at": str(row[6] or ""),
-                        "project_id": proj,
-                        "cwd": workspace_dir_from_uris(str(row[8] or "")),
-                        "source": "sqlite",
-                    }
-            except (BackendError, sqlite3.Error):
-                pass
-
-        rpc = self.get_rpc()
-        if rpc is not None:
-            try:
-                rpc_convs = rpc.list_conversations(project_id=project_id or None, page_size=100)
-            except BackendError:
-                rpc_convs = []
-            for conv in rpc_convs:
-                cid = str(conv.get("id") or "").strip()
-                if not cid:
-                    continue
-                meta = conv.get("metadata") or {}
-                annotations = conv.get("annotations") or {}
-                state_obj = conv.get("state") or {}
-                tags = [str(t) for t in (meta.get("tags") or [])]
-                explicit_title = str(annotations.get("title") or "").strip()
-                summary_title = str(state_obj.get("summary") or "").strip()
-                if meta.get("parentConversationId") or EPHEMERAL_WORKER_TAG in tags or explicit_title == EPHEMERAL_WORKER_TITLE:
-                    items_by_id.pop(cid, None)
-                    continue
-                prev = items_by_id.get(cid) or {}
-                eff_title = explicit_title or summary_title or prev.get("title", "")
-                items_by_id[cid] = {
-                    "id": cid,
-                    "title": eff_title,
-                    "explicit_title": explicit_title,
-                    "summary_title": summary_title,
-                    "step_count": prev.get("step_count", 0),
-                    "status": str(state_obj.get("runState") or prev.get("status", "")),
-                    "updated_at": str(meta.get("updatedAt") or meta.get("lastUpdatedAt") or prev.get("updated_at") or ""),
-                    "project_id": str(meta.get("projectId") or prev.get("project_id") or ""),
-                    "cwd": prev.get("cwd", ""),
-                    "source": "rpc",
-                }
-
-        ordered = sorted(
-            items_by_id.values(),
-            key=lambda item: (item.get("updated_at") or "", 1 if item.get("source") == "rpc" else 0),
-            reverse=True,
-        )
-        return ordered[: max(1, limit)]
 
     def rename(self, conversation_id: str, new_title: str) -> None:
         rpc = self.get_rpc(conversation_id)

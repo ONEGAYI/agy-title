@@ -18,24 +18,9 @@ from agy_adapter import (  # noqa: E402
     AntigravityBackend,
     BackendError,
     LanguageServerClient,
-    _encode_varint,
     extract_last_planner_response,
     parse_transcript_turns,
-    patch_raw_summary_title,
 )
-
-
-def _pb_str(field_num: int, text: str) -> bytes:
-    data = text.encode("utf-8")
-    return _encode_varint((field_num << 3) | 2) + _encode_varint(len(data)) + data
-
-
-def _pb_bytes(field_num: int, data: bytes) -> bytes:
-    return _encode_varint((field_num << 3) | 2) + _encode_varint(len(data)) + data
-
-
-def _pb_varint(field_num: int, val: int) -> bytes:
-    return _encode_varint(field_num << 3) + _encode_varint(val)
 
 
 class TestAgyAdapter(unittest.TestCase):
@@ -72,15 +57,6 @@ class TestAgyAdapter(unittest.TestCase):
             self.assertEqual(usage["input_tokens"], 100)
             self.assertEqual(usage["output_tokens"], 15)
             self.assertEqual(usage["cached_input_tokens"], 20)
-
-    def test_patch_raw_summary_title_preserves_other_fields(self):
-        nested = _pb_str(1, "Old Title") + _pb_varint(12, 1)
-        blob = _pb_str(1, "Old Title") + _pb_varint(2, 26) + _pb_str(4, "uuid-1234") + _pb_bytes(15, nested) + _pb_varint(22, 4)
-        new_title = "🧩 登录验证码｜过期修复"
-        patched = patch_raw_summary_title(blob, new_title)
-        expected_nested = _pb_str(1, new_title) + _pb_varint(12, 1)
-        expected = _pb_str(1, new_title) + _pb_varint(2, 26) + _pb_str(4, "uuid-1234") + _pb_bytes(15, expected_nested) + _pb_varint(22, 4)
-        self.assertEqual(patched, expected)
 
     def test_discover_daemon_hub_and_rpc_read_rename(self):
         cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
@@ -204,8 +180,6 @@ class TestAgyAdapter(unittest.TestCase):
                         backend.list_active_titles(project_id="proj-1"),
                         {cid: "🧩 agy-title｜插件移植完善"},
                     )
-                    visible_convs = backend.list_conversations()
-                    self.assertEqual([c["id"] for c in visible_convs], [cid])
                 finally:
                     if old_addr is not None:
                         os.environ["ANTIGRAVITY_LS_ADDRESS"] = old_addr
@@ -267,7 +241,6 @@ class TestAgyAdapter(unittest.TestCase):
             self.assertEqual(conv["cwd"], "D:/CODE/agy-title")
             self.assertEqual(conv["project_id"], "proj-db")
             self.assertEqual(len(conv["turns"]), 1)
-            self.assertEqual([c["id"] for c in backend.list_conversations()], [cid])
 
             with self.assertRaises(BackendError):
                 backend.rename(cid, "🧩 agy-title｜测试")

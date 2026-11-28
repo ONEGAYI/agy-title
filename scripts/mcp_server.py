@@ -13,7 +13,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from agy_adapter import (  # noqa: E402
-    AntigravityBackend,
     BackendError,
     LanguageServerClient,
     resolve_antigravity_home,
@@ -21,10 +20,9 @@ from agy_adapter import (  # noqa: E402
 import agy_title  # noqa: E402
 from model_client import (  # noqa: E402
     generate_title,
+    inspect_backend_status,
     inspect_opencode_environment,
     probe_environment_keys,
-    resolve_api_key,
-    resolve_opencode_profile,
 )
 from usage_ledger import usage_report, usage_scope  # noqa: E402
 
@@ -84,110 +82,25 @@ def _redact_doctor(doc: dict) -> dict:
     }
 
 
-def build_dashboard(
-    root: Path,
-    *,
-    include_conversations: bool = True,
-    conv_limit: int = 30,
-) -> dict:
+def build_dashboard(root: Path) -> dict:
     config = agy_title.load_config(root)
     doc = agy_title.doctor(root, config)
-    opencode_env = inspect_opencode_environment(config)
-    env_keys = probe_environment_keys(config)
-    usage = usage_report(root)
-
-    dashboard: dict[str, Any] = {
+    return {
         "version": SERVER_VERSION,
         "config": config,
         "defaults": agy_title.DEFAULTS,
         "doctor": _redact_doctor(doc),
-        "opencode_env": opencode_env,
-        "env_keys": env_keys,
-        "usage": usage,
+        "opencode_env": inspect_opencode_environment(config),
+        "env_keys": probe_environment_keys(config),
+        "usage": usage_report(root),
     }
-    if include_conversations:
-        dashboard["conversations"] = list_conversations_with_state(root, limit=conv_limit)
-    return dashboard
-
-
-def list_conversations_with_state(root: Path, *, limit: int = 30) -> list[dict]:
-    agy_home = resolve_antigravity_home()
-    backend = AntigravityBackend(agy_home)
-    items = backend.list_conversations(limit=limit)
-    enriched: list[dict] = []
-    for item in items:
-        cid = item["id"]
-        state = agy_title.read_json(agy_title.state_path(root, cid), default={})
-        enriched.append({
-            **item,
-            "locked": bool(state.get("locked")),
-            "lock_reason": str(state.get("lock_reason") or ""),
-            "last_generated_title": str(state.get("last_generated_title") or ""),
-            "last_seen_title": str(state.get("last_seen_title") or ""),
-            "tracked": bool(state),
-        })
-    return enriched
 
 
 def validate_backend_readiness(draft_config: dict) -> dict:
-    provider = draft_config.get("provider", "agy")
-    agy_home = resolve_antigravity_home()
-    if provider == "agy":
-        rpc = LanguageServerClient.discover(agy_home)
-        mode = draft_config.get("agy_mode", "auto")
-        if mode == "cli" or rpc is None:
-            import shutil
-
-            cli_bin = (
-                shutil.which(draft_config["agy_bin"])
-                if draft_config.get("agy_bin")
-                else shutil.which("agy")
-            )
-            if mode == "cli" and not cli_bin:
-                raise BackendError("已选择 agy_mode=cli，但未在 PATH 或指定路径找到 agy 可执行文件")
-            if rpc is None and not cli_bin:
-                raise BackendError("未检测到运行中的 Antigravity Language Server，也未找到 agy CLI")
-            return {
-                "provider": "agy",
-                "mode": "cli",
-                "model": draft_config.get("model"),
-                "ready": True,
-                "detail": f"将使用 CLI ({cli_bin})",
-            }
-        return {
-            "provider": "agy",
-            "mode": "rpc",
-            "model": draft_config.get("model"),
-            "ready": True,
-            "detail": f"已连接 Language Server ({rpc.address}，来源 {rpc.source})",
-        }
-    if provider == "opencode":
-        profile = resolve_opencode_profile(draft_config)
-        return {
-            "provider": "opencode",
-            "provider_id": profile["provider_id"],
-            "model_id": profile["model_id"],
-            "wire_api": profile["wire_api"],
-            "base_url": profile["base_url"],
-            "ready": True,
-            "detail": (
-                f"已解析 {profile['provider_id']}/{profile['model_id']} "
-                f"[{profile['wire_api']}] -> {profile['base_url']}"
-            ),
-        }
-    resolve_api_key(draft_config)
-    base_url = draft_config.get("base_url") or (
-        "https://generativelanguage.googleapis.com/v1beta"
-        if provider == "gemini"
-        else "https://api.openai.com/v1"
-    )
-    return {
-        "provider": provider,
-        "model": draft_config.get("model"),
-        "base_url": base_url,
-        "ready": True,
-        "detail": f"凭证环境变量已就绪，目标端点 {base_url}",
-    }
+    status = inspect_backend_status(draft_config)
+    if not status.get("ready"):
+        raise BackendError(status.get("error") or "命名模型后端未就绪")
+    return status
 
 
 def _dashboard_summary_text(dashboard: dict) -> str:
@@ -226,7 +139,7 @@ class AgyTitleMcpServer:
             {
                 "uri": SETTINGS_URI,
                 "name": "AGY Title 设置面板",
-                "description": "配置自动命名模型后端（AGY 内置 / OpenCode / 直连 API）、测试连通性与管理会话标题。",
+                "description": "配置自动命名模型后端（AGY 内置 / OpenCode / 直连 API）、测试连通性与查看诊断用量。",
                 "mimeType": HTML_MIME,
                 "_meta": {"ui": {"prefersBorder": False}},
             }
@@ -252,7 +165,7 @@ class AgyTitleMcpServer:
                 "name": "open_settings",
                 "title": "AGY Title 设置",
                 "description": (
-                    "打开 AGY Title 交互式设置面板（支持配置命名模型后端、测试生成效果、查看用量以及管理会话标题锁定状态）。"
+                    "打开 AGY Title 交互式设置面板（配置命名模型后端、运行参数、测试生成效果与查看用量诊断）。"
                     "所有参数均可选。"
                 ),
                 "inputSchema": {
@@ -260,8 +173,8 @@ class AgyTitleMcpServer:
                     "properties": {
                         "section": {
                             "type": "string",
-                            "enum": ["model", "conversations", "usage"],
-                            "description": "默认聚焦的面板标签页（model / conversations / usage）。",
+                            "enum": ["model", "usage"],
+                            "description": "默认聚焦的面板标签页（model / usage）。",
                         }
                     },
                     "additionalProperties": False,
@@ -288,7 +201,7 @@ class AgyTitleMcpServer:
             {
                 "name": "update_title_settings",
                 "title": "更新 AGY Title 配置",
-                "description": "修改 AGY Title 的模型后端（agy / opencode / gemini / openai_compat）、model 名、端点或开关并持久化。",
+                "description": "修改 AGY Title 的模型后端（agy / opencode / gemini / openai_compat）、model 名、端点或运行参数并持久化。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -302,16 +215,26 @@ class AgyTitleMcpServer:
                         "base_url": {"type": ["string", "null"], "description": "自定义 API Base URL"},
                         "api_key_env": {"type": ["string", "null"], "description": "API Key 环境变量名"},
                         "agy_mode": {"type": "string", "enum": ["auto", "rpc", "cli"]},
+                        "agy_bin": {"type": ["string", "null"], "description": "显式指定 agy CLI 路径"},
                         "opencode_wire_api": {
                             "type": "string",
                             "enum": ["auto", "chat_completions", "responses", "anthropic", "google"],
+                        },
+                        "opencode_config_path": {"type": ["string", "null"], "description": "自定义 opencode.json(c) 路径"},
+                        "opencode_version": {"type": ["string", "null"], "description": "自定义 OpenCode User-Agent 版本号"},
+                        "opencode_headers": {
+                            "type": ["object", "null"],
+                            "additionalProperties": {"type": "string"},
+                            "description": "附加到 OpenCode 请求的自定义 HTTP 头对象",
                         },
                         "reasoning_effort": {
                             "type": ["string", "null"],
                             "enum": ["none", "minimal", "low", "medium", "high", "max", None],
                         },
-                        "model_timeout_seconds": {"type": "integer", "minimum": 10, "maximum": 110},
                         "recent_turns": {"type": "integer", "minimum": 3, "maximum": 5},
+                        "max_context_chars": {"type": "integer", "minimum": 3000, "maximum": 20000},
+                        "model_timeout_seconds": {"type": "integer", "minimum": 10, "maximum": 110},
+                        "max_parallel_workers": {"type": "integer", "minimum": 1, "maximum": 8},
                     },
                     "additionalProperties": False,
                 },
@@ -321,13 +244,10 @@ class AgyTitleMcpServer:
             {
                 "name": "app_get_dashboard",
                 "title": "刷新设置面板状态",
-                "description": "供设置面板 UI 刷新配置、本机 OpenCode 模型探测、环境变量检测、用量与会话列表。",
+                "description": "供设置面板 UI 刷新配置、本机 OpenCode 模型探测、环境变量检测、诊断与用量。",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {
-                        "include_conversations": {"type": "boolean"},
-                        "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                    },
+                    "properties": {},
                     "additionalProperties": False,
                 },
                 "annotations": {"readOnlyHint": True, "openWorldHint": False},
@@ -363,52 +283,21 @@ class AgyTitleMcpServer:
                 "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
                 "_meta": {"ui": {"visibility": ["app"]}},
             },
-            {
-                "name": "app_list_conversations",
-                "title": "列出会话列表",
-                "description": "获取非子代理且非临时会话的会话标题与锁定状态列表。",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                    },
-                    "additionalProperties": False,
-                },
-                "annotations": {"readOnlyHint": True, "openWorldHint": False},
-                "_meta": {"ui": {"visibility": ["app"]}},
-            },
-            {
-                "name": "app_conversation_action",
-                "title": "执行会话标题操作",
-                "description": "对指定会话执行 preview、apply、lock 或 unlock。",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "conversation_id": {"type": "string"},
-                        "action": {"type": "string", "enum": ["preview", "apply", "lock", "unlock"]},
-                    },
-                    "required": ["conversation_id", "action"],
-                    "additionalProperties": False,
-                },
-                "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
-                "_meta": {"ui": {"visibility": ["app"]}},
-            },
         ]
 
     def call_tool(self, name: str, arguments: dict | None = None) -> dict:
         args = arguments if isinstance(arguments, dict) else {}
         try:
             if name == "open_settings":
-                dashboard = build_dashboard(self.root, include_conversations=True, conv_limit=30)
-                section = args.get("section") if args.get("section") in ("model", "conversations", "usage") else "model"
-                structured = {**dashboard, "initial_section": section}
+                dashboard = build_dashboard(self.root)
+                section = args.get("section") if args.get("section") in ("model", "usage") else "model"
                 return {
                     "content": [{"type": "text", "text": _dashboard_summary_text(dashboard)}],
-                    "structuredContent": structured,
+                    "structuredContent": {**dashboard, "initial_section": section},
                 }
 
             if name == "get_title_settings":
-                dashboard = build_dashboard(self.root, include_conversations=False)
+                dashboard = build_dashboard(self.root)
                 return {
                     "content": [{"type": "text", "text": _dashboard_summary_text(dashboard)}],
                     "structuredContent": dashboard,
@@ -416,7 +305,7 @@ class AgyTitleMcpServer:
 
             if name == "update_title_settings":
                 updated = agy_title.update_config(self.root, args)
-                dashboard = build_dashboard(self.root, include_conversations=False)
+                dashboard = build_dashboard(self.root)
                 return {
                     "content": [
                         {
@@ -428,9 +317,7 @@ class AgyTitleMcpServer:
                 }
 
             if name == "app_get_dashboard":
-                include_convs = bool(args.get("include_conversations", True))
-                limit = int(args.get("limit") or 30)
-                dashboard = build_dashboard(self.root, include_conversations=include_convs, conv_limit=limit)
+                dashboard = build_dashboard(self.root)
                 return {
                     "content": [{"type": "text", "text": "ok"}],
                     "structuredContent": dashboard,
@@ -440,7 +327,7 @@ class AgyTitleMcpServer:
                 patch = args.get("patch") if isinstance(args.get("patch"), dict) else {}
                 reset_defaults = bool(args.get("reset_defaults"))
                 agy_title.update_config(self.root, patch, reset_defaults=reset_defaults)
-                dashboard = build_dashboard(self.root, include_conversations=False)
+                dashboard = build_dashboard(self.root)
                 return {
                     "content": [{"type": "text", "text": "配置已保存"}],
                     "structuredContent": dashboard,
@@ -484,31 +371,6 @@ class AgyTitleMcpServer:
                         "usage": usage,
                         "elapsed_ms": elapsed_ms,
                     },
-                }
-
-            if name == "app_list_conversations":
-                limit = int(args.get("limit") or 30)
-                items = list_conversations_with_state(self.root, limit=limit)
-                return {
-                    "content": [{"type": "text", "text": f"共读取 {len(items)} 条会话"}],
-                    "structuredContent": {"conversations": items},
-                }
-
-            if name == "app_conversation_action":
-                cid = agy_title.valid_id(str(args.get("conversation_id") or ""))
-                action = str(args.get("action") or "").strip()
-                backend = AntigravityBackend()
-                if action in ("lock", "unlock"):
-                    res = agy_title.set_conversation_lock(self.root, backend, cid, action == "lock")
-                elif action in ("preview", "apply"):
-                    cfg = agy_title.load_config(self.root)
-                    res = agy_title.run_conversation_action(self.root, cfg, cid, apply=(action == "apply"))
-                else:
-                    raise ValueError(f"不支持的会话操作: {action}")
-                items = list_conversations_with_state(self.root, limit=30)
-                return {
-                    "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
-                    "structuredContent": {"result": res, "conversations": items},
                 }
 
             raise ValueError(f"未知工具: {name}")
