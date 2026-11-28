@@ -20,6 +20,7 @@ from agy_adapter import (  # noqa: E402
 import agy_title  # noqa: E402
 from model_client import (  # noqa: E402
     generate_title,
+    inspect_agy_models,
     inspect_backend_status,
     inspect_opencode_environment,
     probe_environment_keys,
@@ -90,6 +91,7 @@ def build_dashboard(root: Path) -> dict:
         "config": config,
         "defaults": agy_title.DEFAULTS,
         "doctor": _redact_doctor(doc),
+        "agy_models": inspect_agy_models(),
         "opencode_env": inspect_opencode_environment(config),
         "env_keys": probe_environment_keys(config),
         "usage": usage_report(root),
@@ -115,6 +117,9 @@ def _dashboard_summary_text(dashboard: dict) -> str:
         f"- Language Server RPC: {rpc.get('status')} ({rpc.get('address') or 'N/A'})",
         f"- 后端就绪状态: {'就绪' if backend.get('ready') else '未就绪'}",
     ]
+    agy_list = (dashboard.get("agy_models") or {}).get("models") or []
+    if agy_list:
+        lines.append(f"- 探测到本机 AGY 可用模型: {len(agy_list)} 个")
     oc_small = (dashboard.get("opencode_env") or {}).get("small_model")
     if oc_small:
         lines.append(f"- 检测到本机 OpenCode small_model: {oc_small}")
@@ -356,11 +361,13 @@ class AgyTitleMcpServer:
                     )
                 candidate = agy_title.validate_candidate(candidate, "New Conversation")
                 elapsed_ms = int((time.monotonic() - started) * 1000)
+                executed_model = str((usage or {}).get("executed_model") or "")
+                exec_note = f" [实际执行模型: {executed_model}]" if executed_model else ""
                 return {
                     "content": [
                         {
                             "type": "text",
-                            "text": f"模型试跑成功（{elapsed_ms} ms）：{candidate.get('title') or candidate.get('action')}",
+                            "text": f"模型试跑成功（{elapsed_ms} ms）{exec_note}：{candidate.get('title') or candidate.get('action')}",
                         }
                     ],
                     "structuredContent": {
@@ -369,6 +376,7 @@ class AgyTitleMcpServer:
                         "readiness": readiness,
                         "candidate": candidate,
                         "usage": usage,
+                        "executed_model": executed_model,
                         "elapsed_ms": elapsed_ms,
                     },
                 }

@@ -48,6 +48,7 @@ class TestMcpServerAndPanel(unittest.TestCase):
             self.assertIn("ui/notifications/initialized", html)
             self.assertIn("ui/notifications/host-context-changed", html)
             self.assertIn("ocHeadersInput", html)
+            self.assertIn("agyModelSelect", html)
             self.assertNotIn("tab-conversations", html)
             self.assertNotRegex(html, r"<script[^>]+src=")
             self.assertNotRegex(html, r'<link[^>]+href="https?:')
@@ -161,7 +162,7 @@ class TestMcpServerAndPanel(unittest.TestCase):
             with patch("mcp_server.validate_backend_readiness", return_value={"ready": True, "detail": "mock ok"}), \
                  patch("mcp_server.generate_title", return_value=(
                      {"action": "rename", "title": "🧩 登录校验｜时区修复", "reason": "ok"},
-                     {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+                     {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "executed_model": "gemini-3.8-flash-low"},
                  )):
                 res = server.call_tool("app_test_model", {"run_sample": True})
                 self.assertFalse(res.get("isError"))
@@ -169,6 +170,16 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 self.assertTrue(sc["ok"])
                 self.assertEqual(sc["candidate"]["title"], "🧩 登录校验｜时区修复")
                 self.assertEqual(sc["usage"]["total_tokens"], 15)
+                self.assertEqual(sc["executed_model"], "gemini-3.8-flash-low")
+
+            with patch("mcp_server.inspect_agy_models", return_value={
+                "source": "mock",
+                "connected": True,
+                "models": [{"id": "gemini-3.8-flash-low", "label": "Gemini 3.8 Flash (Low)", "enum": "M320", "tag_title": "Leaving Soon", "remaining_fraction": 0.41}],
+                "aliases": [{"id": "flash_lite", "label": "内置极速别名"}],
+            }):
+                open_res = server.call_tool("open_settings", {})
+                self.assertEqual(open_res["structuredContent"]["agy_models"]["models"][0]["id"], "gemini-3.8-flash-low")
 
             with patch("model_client.LanguageServerClient.discover", return_value=None), \
                  patch("shutil.which", return_value="C:/bin/agy.exe"):

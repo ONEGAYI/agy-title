@@ -21,7 +21,7 @@
    - 改名通过 `product.v1.ConversationService/UpdateConversation` 更新 `annotations.title`，侧边栏**即时刷新**且同步持久化至 `annotations/*.pbtxt` 与 `conversation_summaries.db`，不会被宿主内存回写覆盖。
    - 首轮尚无基线期间，若宿主自带异步摘要器刚好抢先填充普通标题，插件会自动重算一次而不丢失首轮命名；建立基线后检测到用户在 UI 手动改名则自动锁定（`manual_title`）。
 3. **三类独立命名模型后端（`provider`）**：
-   - **`agy`（默认，零外部 Key）**：通过 `ConversationService` 创建带防递归标签（`agy-title-worker`）的临时会话调用 Antigravity 内置 `flash_lite` / `flash` / `pro` 模型（通常 1～2 秒内完成），读回 JSON 与 token 用量后在 `finally` 中 `DeleteConversation` 彻底删除；若安装了 `agy` CLI 也可切换 `--agy-mode cli`。
+   - **`agy`（默认，零外部 Key）**：通过 `ConversationService` 创建带防递归标签（`agy-title-worker`）的临时会话调用 Antigravity 模型，读回 JSON 与 token 用量后在 `finally` 中 `DeleteConversation` 彻底删除；支持通过 Language Server `GetUserStatus` 实时列出本机真实可用模型（如 `gemini-3.8-flash-low`、`gemini-4-carbon-low` 等 `modelId`）供选择，同时兼容内置 `flash_lite`（实测路由至 `gemini-3.5-flash-lite`）；若安装了 `agy` CLI 也可切换 `--agy-mode cli`。
    - **`opencode`（OpenCode 请求体/请求头直连）**：按 OpenCode（`User-Agent: opencode/<version>` 及自定义头）请求规范直连中转站或模型网关；支持自动读取本机 `~/.config/opencode/opencode.json(c)` 中的 `small_model`、`provider` 配置、`{env:VAR}` 与 `auth.json`，兼容 `chat_completions`（`@ai-sdk/openai-compatible`）、`responses`（`@ai-sdk/openai`）、`anthropic`（`@ai-sdk/anthropic`）与 `google`（`@ai-sdk/google`）四种请求体格式。
    - **`gemini` / `openai_compat`（直连标准 API）**：纯标准库 HTTP 直连 Google Gemini API 或任意 OpenAI 兼容端点。
 
@@ -68,6 +68,7 @@ Windows 下使用 `py -3 -X utf8`，macOS / Linux 下使用 `python3 -X utf8`：
 
 ```powershell
 py -3 -X utf8 scripts/agy_title.py doctor
+py -3 -X utf8 scripts/agy_title.py models
 py -3 -X utf8 scripts/agy_title.py doctor --conversation <conversation_id>
 py -3 -X utf8 scripts/agy_title.py status
 py -3 -X utf8 scripts/agy_title.py usage

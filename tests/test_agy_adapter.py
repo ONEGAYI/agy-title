@@ -57,6 +57,7 @@ class TestAgyAdapter(unittest.TestCase):
             self.assertEqual(usage["input_tokens"], 100)
             self.assertEqual(usage["output_tokens"], 15)
             self.assertEqual(usage["cached_input_tokens"], 20)
+            self.assertEqual(usage["executed_model"], "gemini-3.5-flash-lite")
 
     def test_discover_daemon_hub_and_rpc_read_rename(self):
         cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
@@ -91,12 +92,52 @@ class TestAgyAdapter(unittest.TestCase):
                 self.end_headers()
 
             def do_POST(self):
-                if self.headers.get("x-antigravity-csrf-token") != expected_token:
+                expected_hdr = (
+                    "x-codeium-csrf-token"
+                    if self.path.startswith("/exa.")
+                    else "x-antigravity-csrf-token"
+                )
+                if self.headers.get(expected_hdr) != expected_token:
                     self.send_response(403)
                     self.end_headers()
                     return
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if self.path == "/exa.language_server_pb.LanguageServerService/GetUserStatus":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        json.dumps({
+                            "userStatus": {
+                                "cascadeModelConfigData": {
+                                    "clientModelConfigs": [
+                                        {
+                                            "label": "Gemini 3.8 Flash (Low)",
+                                            "modelId": "gemini-3.8-flash-low",
+                                            "modelOrAlias": {"model": "MODEL_PLACEHOLDER_M320"},
+                                            "tagTitle": "Leaving Soon",
+                                            "quotaInfo": {"remainingFraction": 0.41},
+                                        },
+                                        {
+                                            "label": "Gemini 4 Neon (Low)",
+                                            "modelId": "gemini-4-neon-low",
+                                            "modelOrAlias": {"model": "MODEL_PLACEHOLDER_M534"},
+                                            "tagTitle": "New",
+                                            "quotaInfo": {"remainingFraction": 0.85},
+                                        },
+                                    ],
+                                    "clientModelSorts": [
+                                        {
+                                            "name": "Recommended",
+                                            "groups": [{"modelLabels": ["Gemini 4 Neon (Low)", "Gemini 3.8 Flash (Low)"]}],
+                                        }
+                                    ],
+                                }
+                            }
+                        }).encode("utf-8")
+                    )
+                    return
                 if self.path == "/product.v1.ConversationService/GetConversation":
                     item = store.get(body.get("conversationId"))
                     if not item:
@@ -180,6 +221,10 @@ class TestAgyAdapter(unittest.TestCase):
                         backend.list_active_titles(project_id="proj-1"),
                         {cid: "🧩 agy-title｜插件移植完善"},
                     )
+                    models = client.list_models()
+                    self.assertEqual([m["id"] for m in models], ["gemini-4-neon-low", "gemini-3.8-flash-low"])
+                    self.assertEqual(models[1]["tag_title"], "Leaving Soon")
+                    self.assertAlmostEqual(models[1]["remaining_fraction"], 0.41)
                 finally:
                     if old_addr is not None:
                         os.environ["ANTIGRAVITY_LS_ADDRESS"] = old_addr

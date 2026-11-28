@@ -22,6 +22,7 @@ description: 管理和控制 Antigravity 会话自动命名（agy-title）。当
 
 - **检查环境与状态**：
   - `py -3 -X utf8 scripts/agy_title.py doctor`（可附加 `--conversation <conversation_id>`）
+  - `py -3 -X utf8 scripts/agy_title.py models`（列出本机 Antigravity 与 OpenCode 真实可用模型）
   - `py -3 -X utf8 scripts/agy_title.py status`
   - `py -3 -X utf8 scripts/agy_title.py usage`
 - **预览 / 应用新标题**：

@@ -497,16 +497,21 @@
 
       <!-- AGY 内置配置区 -->
       <div id="secAgy" class="card" style="background: var(--color-background-primary);">
-        <div class="card-title">AGY 内置模型预设</div>
-        <div class="chip-row" id="agyPresets">
-          <button class="chip" type="button" data-model="flash_lite">flash_lite（推荐·最快）</button>
-          <button class="chip" type="button" data-model="flash">flash</button>
-          <button class="chip" type="button" data-model="pro">pro</button>
+        <div class="card-head">
+          <div>
+            <div class="card-title">AGY 内置模型与本机真实模型列表</div>
+            <div id="agyScanInfo" class="card-desc">正在读取本机 Antigravity 可用模型列表…</div>
+          </div>
         </div>
+        <div class="chip-row" id="agyPresets"></div>
         <div class="form-grid">
+          <div class="field" style="grid-column: 1 / -1;">
+            <label for="agyModelSelect">从本机真实模型列表选择</label>
+            <select id="agyModelSelect"></select>
+          </div>
           <div class="field">
-            <label for="agyModelInput">模型标识</label>
-            <input id="agyModelInput" type="text" placeholder="flash_lite" />
+            <label for="agyModelInput">当前模型标识（或手动输入）</label>
+            <input id="agyModelInput" type="text" placeholder="flash_lite 或 gemini-3.8-flash-low" />
           </div>
           <div class="field">
             <label for="agyModeSelect">调用模式 (agy_mode)</label>
@@ -865,6 +870,9 @@
 
     if (d.provider === "agy") {
       $("agyModelInput").value = d.model || "flash_lite";
+      const sel = $("agyModelSelect");
+      const hasOpt = Array.from(sel.options).some((o) => o.value === d.model);
+      sel.value = hasOpt ? d.model : "";
       $("agyModeSelect").value = d.agy_mode || "auto";
       $("agyBinInput").value = d.agy_bin || "";
       document.querySelectorAll("#agyPresets .chip").forEach((c) => {
@@ -911,8 +919,78 @@
     rpcBadge.textContent = rpcOk ? `RPC 已连接 (${rpc.address})` : "LS RPC 未连接";
     rpcBadge.className = `badge ${rpcOk ? "ok" : "warn"}`;
 
+    const agyInfo = dash.agy_models || {};
+    const agyModels = agyInfo.models || [];
+    const agyAliases = agyInfo.aliases || [
+      { id: "flash_lite", label: "内置极速别名 (实测路由 gemini-3.5-flash-lite)" },
+      { id: "flash", label: "内置常规别名 (当前路由至默认高阶 Hydrogen)" },
+      { id: "pro", label: "内置高阶别名 (当前路由至 Hydrogen XHigh)" },
+    ];
+    const matchedAgy = agyModels.find((m) => m.id === cfg.model);
+    const activeLabel = matchedAgy ? `${cfg.model} (${matchedAgy.label})` : cfg.model;
     $("activeSummary").textContent =
-      `${cfg.enabled ? "自动命名已开启" : "自动命名已暂停"} · 当前后端: ${cfg.provider} / ${cfg.model}`;
+      `${cfg.enabled ? "自动命名已开启" : "自动命名已暂停"} · 当前后端: ${cfg.provider} / ${activeLabel}`;
+
+    $("agyScanInfo").textContent = agyModels.length
+      ? `已从本机 Antigravity 实时读取 ${agyModels.length} 个可用模型；另保留内置轻量别名 flash_lite（实测路由 gemini-3.5-flash-lite）。`
+      : "未连接 Language Server，暂无法拉取本机实时模型列表；可直接使用 flash_lite 或手动输入模型 ID。";
+
+    const sel = $("agyModelSelect");
+    sel.innerHTML = "";
+    const customOpt = document.createElement("option");
+    customOpt.value = "";
+    customOpt.textContent = "— 从下方真实列表选择或使用右侧输入框 —";
+    sel.appendChild(customOpt);
+
+    if (agyModels.length) {
+      const grpReal = document.createElement("optgroup");
+      grpReal.label = "本机 Antigravity 真实模型（来自 GetUserStatus）";
+      for (const m of agyModels) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const pct = typeof m.remaining_fraction === "number"
+          ? ` · 配额 ${Math.round(m.remaining_fraction * 100)}%`
+          : "";
+        const tag = m.tag_title ? ` · ${m.tag_title}` : "";
+        opt.textContent = `${m.label} [${m.id}]${pct}${tag}`;
+        grpReal.appendChild(opt);
+      }
+      sel.appendChild(grpReal);
+    }
+
+    const grpAlias = document.createElement("optgroup");
+    grpAlias.label = "ConversationService 内置别名";
+    for (const a of agyAliases) {
+      const opt = document.createElement("option");
+      opt.value = a.id;
+      opt.textContent = `${a.id} — ${a.label}`;
+      grpAlias.appendChild(opt);
+    }
+    sel.appendChild(grpAlias);
+
+    const agyPresets = $("agyPresets");
+    agyPresets.innerHTML = "";
+    const chipItems = [{ id: "flash_lite", text: "flash_lite（内置 3.5-lite）" }];
+    for (const m of agyModels) {
+      const lower = (m.id || "").toLowerCase();
+      if (lower.includes("flash-low") || lower.includes("carbon-low") || lower.includes("neon-low") || lower.includes("sonnet-5-5-low")) {
+        chipItems.push({ id: m.id, text: m.label });
+      }
+    }
+    for (const item of chipItems.slice(0, 6)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.dataset.model = item.id;
+      btn.textContent = item.text;
+      btn.addEventListener("click", () => {
+        if (!state.draft) return;
+        state.draft.model = item.id;
+        markDirty();
+        syncDraftToForm();
+      });
+      agyPresets.appendChild(btn);
+    }
 
     const oc = dash.opencode_env || {};
     const infoEl = $("opencodeScanInfo");
@@ -1099,13 +1177,14 @@
       });
     });
 
-    document.querySelectorAll("#agyPresets .chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        if (!state.draft) return;
-        state.draft.model = chip.dataset.model;
+    $("agyModelSelect").addEventListener("change", () => {
+      if (!state.draft) return;
+      const picked = $("agyModelSelect").value;
+      if (picked) {
+        state.draft.model = picked;
         markDirty();
         syncDraftToForm();
-      });
+      }
     });
 
     document.querySelectorAll("#directPresets .chip").forEach((chip) => {
@@ -1129,6 +1208,14 @@
       const handler = () => {
         readFormIntoDraft(false);
         markDirty();
+        if (id === "agyModelInput") {
+          const val = $("agyModelInput").value.trim();
+          const sel = $("agyModelSelect");
+          sel.value = Array.from(sel.options).some((o) => o.value === val) ? val : "";
+          document.querySelectorAll("#agyPresets .chip").forEach((c) => {
+            c.classList.toggle("selected", c.dataset.model === val);
+          });
+        }
         if (id === "ocKeyEnvInput") updateEnvStatusLabel("ocKeyStatus", $("ocKeyEnvInput").value);
         if (id === "directKeyEnvInput") {
           updateEnvStatusLabel(
@@ -1198,9 +1285,10 @@
         if (runSample) {
           const cand = sc.candidate || {};
           const tok = (sc.usage && sc.usage.total_tokens) ? ` · ${sc.usage.total_tokens} tokens` : "";
+          const execNote = sc.executed_model ? ` · 实际模型: ${sc.executed_model}` : "";
           showBanner(
             "testResultBox",
-            `测试成功（${sc.elapsed_ms} ms${tok}）-> action=${cand.action}, title="${cand.title || ""}" (${cand.reason || ""})`,
+            `测试成功（${sc.elapsed_ms} ms${tok}${execNote}）-> action=${cand.action}, title="${cand.title || ""}" (${cand.reason || ""})`,
             "ok"
           );
         } else {

@@ -856,6 +856,35 @@ def _call_agy_rpc(
             pass
 
 
+def inspect_agy_models(
+    *,
+    agy_home: Path | None = None,
+    rpc_client: LanguageServerClient | None = None,
+) -> dict:
+    """读取本机 Antigravity 真实模型列表与内置 tier 别名说明。"""
+    aliases = [
+        {"id": "flash_lite", "label": "内置极速别名 (实测路由 gemini-3.5-flash-lite)"},
+        {"id": "flash", "label": "内置常规别名 (实测当前路由至默认高阶 Hydrogen)"},
+        {"id": "pro", "label": "内置高阶别名 (实测当前路由至 Hydrogen XHigh)"},
+    ]
+    home = agy_home or resolve_antigravity_home()
+    rpc = rpc_client or LanguageServerClient.discover(home)
+    models: list[dict] = []
+    source = "disconnected"
+    if rpc is not None:
+        source = rpc.source
+        try:
+            models = rpc.list_models()
+        except BackendError:
+            models = []
+    return {
+        "source": source,
+        "connected": rpc is not None,
+        "models": models,
+        "aliases": aliases,
+    }
+
+
 def _find_agy_cli(config: dict) -> str | None:
     explicit_bin = config.get("agy_bin")
     return shutil.which(explicit_bin) if explicit_bin else shutil.which("agy")

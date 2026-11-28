@@ -27,7 +27,12 @@ from agy_adapter import (
     workspace_dir_from_uris,
 )
 import file_lock
-from model_client import generate_title, inspect_backend_status
+from model_client import (
+    generate_title,
+    inspect_agy_models,
+    inspect_backend_status,
+    inspect_opencode_environment,
+)
 from usage_ledger import usage_report, usage_scope
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -907,6 +912,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("doctor", help="只读检查运行环境")
     p.add_argument("--conversation")
     sub.add_parser("status", help="显示配置和本地记录数量")
+    sub.add_parser("models", help="列出本机 Antigravity 与 OpenCode 真实可用模型")
     sub.add_parser("usage", help="汇总独立模型用量")
     sub.add_parser("pause", help="暂停自动命名")
     sub.add_parser("resume", help="恢复自动命名")
@@ -1023,6 +1029,18 @@ def main() -> int:
         if args.command == "status":
             threads = list((root / "threads").glob("*.json")) if (root / "threads").is_dir() else []
             print(json.dumps({"config": config, "data_dir": str(root), "tracked_conversations": len(threads)}, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "models":
+            print(
+                json.dumps(
+                    {
+                        "agy": inspect_agy_models(),
+                        "opencode": inspect_opencode_environment(config),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
             return 0
         if args.command == "usage":
             print(json.dumps(usage_report(root), ensure_ascii=False, indent=2))

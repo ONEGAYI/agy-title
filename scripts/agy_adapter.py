@@ -147,13 +147,16 @@ def extract_last_planner_response(transcript_path: Path) -> tuple[str, dict]:
             in_tok = int(step.get("input_tokens") or 0)
             out_tok = int(step.get("output_tokens") or 0)
             cached = int(step.get("cache_read_tokens") or 0)
-            if in_tok or out_tok or cached:
+            executed_model = str(step.get("model") or "").strip()
+            if in_tok or out_tok or cached or executed_model:
                 last_usage = {
                     "input_tokens": in_tok,
                     "cached_input_tokens": cached,
                     "output_tokens": out_tok,
                     "total_tokens": in_tok + out_tok,
                 }
+                if executed_model:
+                    last_usage["executed_model"] = executed_model
     return last_text, last_usage
 
 
@@ -225,10 +228,15 @@ class LanguageServerClient:
         headers = {}
         body: bytes | None = None
         if method == "POST":
+            csrf_header = (
+                "x-codeium-csrf-token"
+                if path.lstrip("/").startswith("exa.")
+                else "x-antigravity-csrf-token"
+            )
             headers = {
                 "Content-Type": "application/json",
                 "Connect-Protocol-Version": "1",
-                "x-antigravity-csrf-token": self.csrf_token,
+                csrf_header: self.csrf_token,
             }
             body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
@@ -320,6 +328,54 @@ class LanguageServerClient:
             timeout=timeout,
             allow_not_found=True,
         )
+
+    def list_models(self, *, timeout: float = 5.0) -> list[dict]:
+        """从 GetUserStatus 读取当前账号与客户端真实可用的 AGY 模型列表。"""
+        data = self._call(
+            "exa.language_server_pb.LanguageServerService/GetUserStatus",
+            {},
+            timeout=timeout,
+        ) or {}
+        cfg_data = (data.get("userStatus") or {}).get("cascadeModelConfigData") or {}
+        raw_configs = cfg_data.get("clientModelConfigs") or []
+        if not isinstance(raw_configs, list):
+            return []
+
+        order_labels: list[str] = []
+        for sort_entry in cfg_data.get("clientModelSorts") or []:
+            if not isinstance(sort_entry, dict):
+                continue
+            for grp in sort_entry.get("groups") or []:
+                if isinstance(grp, dict):
+                    for lbl in grp.get("modelLabels") or []:
+                        if isinstance(lbl, str) and lbl not in order_labels:
+                            order_labels.append(lbl)
+        rank_map = {lbl: idx for idx, lbl in enumerate(order_labels)}
+
+        parsed: list[dict] = []
+        seen_ids: set[str] = set()
+        for item in raw_configs:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()
+            enum_id = str((item.get("modelOrAlias") or {}).get("model") or "").strip()
+            model_id = str(item.get("modelId") or enum_id).strip()
+            if not model_id or model_id in seen_ids:
+                continue
+            seen_ids.add(model_id)
+            quota = item.get("quotaInfo") or {}
+            frac = quota.get("remainingFraction")
+            parsed.append({
+                "id": model_id,
+                "label": label or model_id,
+                "enum": enum_id,
+                "tag_title": str(item.get("tagTitle") or "").strip(),
+                "remaining_fraction": float(frac) if isinstance(frac, (int, float)) else None,
+            })
+
+        if rank_map:
+            parsed.sort(key=lambda m: rank_map.get(m["label"], len(rank_map)))
+        return parsed
 
     @classmethod
     def discover(
