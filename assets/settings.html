@@ -5,117 +5,242 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>AGY Title 设置面板</title>
 <style>
+  /* 用户指定 5 色有机暖色调色板 */
   :root {
-    --color-background-primary: #ffffff;
-    --color-background-secondary: #f6f8fb;
-    --color-background-tertiary: #edf1f7;
-    --color-background-info: #eff6ff;
-    --color-background-success: #ecfdf5;
-    --color-background-warning: #fffbeb;
-    --color-background-danger: #fef2f2;
-    --color-text-primary: #181c24;
-    --color-text-secondary: #525c6e;
-    --color-text-tertiary: #7f899b;
-    --color-text-info: #1d4ed8;
-    --color-text-success: #047857;
-    --color-text-warning: #b45309;
-    --color-text-danger: #b91c1c;
-    --color-border-primary: #dce2ec;
-    --color-border-secondary: #e7ebf2;
-    --color-ring-primary: #2563eb;
+    --tea-green: #ccd5aeff;
+    --beige: #e9edc9ff;
+    --cornsilk: #fefae0ff;
+    --papaya-whip: #faedcdff;
+    --light-bronze: #d4a373ff;
+
+    /* 暖米浅色语义变量（默认） */
+    --ui-bg-canvas: var(--cornsilk);
+    --ui-bg-card: #fffdf4;
+    --ui-bg-subcard: rgba(250, 237, 205, 0.42);
+    --ui-bg-track: var(--beige);
+    --ui-bg-input: #fffef9;
+    --ui-bg-pill: #ffffff;
+    --ui-bg-hover: rgba(233, 237, 201, 0.55);
+    --ui-bg-selected: linear-gradient(135deg, #f3f5dd 0%, var(--beige) 100%);
+    --ui-bg-dock: rgba(254, 250, 224, 0.88);
+
+    --ui-ink: #382e24;
+    --ui-ink-2: #645546;
+    --ui-ink-muted: #8b7a68;
+
+    --bronze-deep: #9e6b3b;
+    --bronze-soft: rgba(212, 163, 115, 0.24);
+    --tea-accent: #7f9a5b;
+    --tea-deep: #3f5524;
+
+    --ui-border: rgba(212, 163, 115, 0.42);
+    --ui-border-soft: rgba(212, 163, 115, 0.25);
+    --ui-border-strong: var(--light-bronze);
+
+    --ui-ok-bg: var(--beige);
+    --ui-ok-ink: var(--tea-deep);
+    --ui-ok-border: rgba(127, 154, 91, 0.45);
+    --ui-warn-bg: var(--papaya-whip);
+    --ui-warn-ink: #8a511e;
+    --ui-warn-border: rgba(212, 163, 115, 0.65);
+    --ui-err-bg: #f8ddd5;
+    --ui-err-ink: #9c3424;
+    --ui-err-border: rgba(156, 52, 36, 0.35);
+    --ui-info-bg: rgba(233, 237, 201, 0.65);
+    --ui-info-ink: #4d4032;
+
+    --ui-shadow-card: 0 6px 20px rgba(102, 74, 44, 0.07), 0 1px 3px rgba(102, 74, 44, 0.05);
+    --ui-shadow-pill: 0 2px 8px rgba(102, 74, 44, 0.11);
+    --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23645546' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+
+    --ui-step-bg: var(--beige);
+    --ui-step-ink: #3f5524;
+    --ui-step-border: rgba(127, 154, 91, 0.35);
+    --ui-switch-bg: #c9bca7;
+    --ui-switch-checked: var(--tea-accent);
+    --ui-switch-check-ink: var(--tea-deep);
+    --ui-icon-bg: var(--papaya-whip);
+    --ui-icon-ink: #7d4e24;
+    --ui-chip-hover-bg: var(--papaya-whip);
+    --ui-adv-bg: rgba(250, 237, 205, 0.22);
+    --ui-btn-surface: var(--cornsilk);
+    --ui-btn-ink: var(--ui-ink);
+    --ui-btn-outline: var(--bronze-deep);
+    --ui-btn-hover: var(--papaya-whip);
+    --ui-btn-primary-surface: var(--light-bronze);
+    --ui-btn-primary-ink: #2b1d10;
+    --ui-btn-primary-outline: #7e5025;
+    --ui-btn-primary-hover: #ddb184;
+    --ui-btn-sage-surface: var(--beige);
+    --ui-btn-sage-ink: #2f4318;
+    --ui-btn-sage-outline: #6c844a;
+    --ui-btn-sage-hover: var(--tea-green);
+    --ui-picker-icon-bg: var(--beige);
+    --ui-picker-icon-ink: #3f5524;
+    --ui-toggle-pill-bg: var(--papaya-whip);
+    --ui-toggle-pill-ink: var(--bronze-deep);
+    --ui-cat-active-bg: var(--tea-green);
+    --ui-cat-active-ink: #2f4318;
+    --ui-cat-active-border: rgba(127, 154, 91, 0.55);
+
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-    --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
-    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --radius-sm: 8px;
+    --radius-md: 13px;
+    --radius-lg: 18px;
   }
+
+  /* 焙茶深色语义变量（单一事实源，启动与宿主同步显式写入 data-theme） */
   :root[data-theme="dark"] {
-    --color-background-primary: #12151c;
-    --color-background-secondary: #191e28;
-    --color-background-tertiary: #222938;
-    --color-background-info: rgba(59, 130, 246, 0.14);
-    --color-background-success: rgba(16, 185, 129, 0.14);
-    --color-background-warning: rgba(245, 158, 11, 0.14);
-    --color-background-danger: rgba(239, 68, 68, 0.14);
-    --color-text-primary: #eef2f8;
-    --color-text-secondary: #a4b0c5;
-    --color-text-tertiary: #79869d;
-    --color-text-info: #93c5fd;
-    --color-text-success: #6ee7b7;
-    --color-text-warning: #fcd34d;
-    --color-text-danger: #fca5a5;
-    --color-border-primary: #2d3648;
-    --color-border-secondary: #242c3c;
-    --color-ring-primary: #60a5fa;
-    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.28);
+    --ui-bg-canvas: #1b1814;
+    --ui-bg-card: #24201a;
+    --ui-bg-subcard: #2b261f;
+    --ui-bg-track: #2d2821;
+    --ui-bg-input: #1d1a15;
+    --ui-bg-pill: #3a3329;
+    --ui-bg-hover: rgba(212, 163, 115, 0.14);
+    --ui-bg-selected: linear-gradient(135deg, rgba(204, 213, 174, 0.16) 0%, rgba(212, 163, 115, 0.14) 100%);
+    --ui-bg-dock: rgba(27, 24, 20, 0.90);
+
+    --ui-ink: #fefae0;
+    --ui-ink-2: #faedcd;
+    --ui-ink-muted: #b8aa96;
+
+    --bronze-deep: #d4a373;
+    --bronze-soft: rgba(212, 163, 115, 0.22);
+    --tea-accent: #ccd5ae;
+    --tea-deep: #e9edc9;
+
+    --ui-border: rgba(212, 163, 115, 0.24);
+    --ui-border-soft: rgba(212, 163, 115, 0.15);
+    --ui-border-strong: #d4a373;
+
+    --ui-ok-bg: rgba(204, 213, 174, 0.16);
+    --ui-ok-ink: #e9edc9;
+    --ui-ok-border: rgba(204, 213, 174, 0.35);
+    --ui-warn-bg: rgba(212, 163, 115, 0.18);
+    --ui-warn-ink: #faedcd;
+    --ui-warn-border: rgba(212, 163, 115, 0.42);
+    --ui-err-bg: rgba(220, 95, 76, 0.18);
+    --ui-err-ink: #ffd2ca;
+    --ui-err-border: rgba(220, 95, 76, 0.38);
+    --ui-info-bg: rgba(250, 237, 205, 0.10);
+    --ui-info-ink: #faedcd;
+
+    --ui-shadow-card: 0 8px 24px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
+    --ui-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.4);
+    --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23faedcd' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+
+    --ui-step-bg: rgba(204, 213, 174, 0.16);
+    --ui-step-ink: var(--tea-green);
+    --ui-step-border: rgba(204, 213, 174, 0.32);
+    --ui-switch-bg: #463d31;
+    --ui-switch-checked: #8da868;
+    --ui-switch-check-ink: #2f4318;
+    --ui-icon-bg: rgba(212, 163, 115, 0.16);
+    --ui-icon-ink: var(--papaya-whip);
+    --ui-chip-hover-bg: rgba(212, 163, 115, 0.22);
+    --ui-adv-bg: rgba(250, 237, 205, 0.04);
+    --ui-btn-surface: #342d24;
+    --ui-btn-ink: var(--cornsilk);
+    --ui-btn-outline: #8d653c;
+    --ui-btn-hover: #42382c;
+    --ui-btn-primary-surface: var(--light-bronze);
+    --ui-btn-primary-ink: #24180d;
+    --ui-btn-primary-outline: #986535;
+    --ui-btn-primary-hover: #e0b68a;
+    --ui-btn-sage-surface: #333b29;
+    --ui-btn-sage-ink: var(--beige);
+    --ui-btn-sage-outline: #7c9559;
+    --ui-btn-sage-hover: #424d34;
+    --ui-picker-icon-bg: rgba(204, 213, 174, 0.16);
+    --ui-picker-icon-ink: var(--tea-green);
+    --ui-toggle-pill-bg: rgba(212, 163, 115, 0.16);
+    --ui-toggle-pill-ink: var(--papaya-whip);
+    --ui-cat-active-bg: rgba(204, 213, 174, 0.24);
+    --ui-cat-active-ink: var(--cornsilk);
+    --ui-cat-active-border: var(--tea-green);
   }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --color-background-primary: #12151c;
-      --color-background-secondary: #191e28;
-      --color-background-tertiary: #222938;
-      --color-background-info: rgba(59, 130, 246, 0.14);
-      --color-background-success: rgba(16, 185, 129, 0.14);
-      --color-background-warning: rgba(245, 158, 11, 0.14);
-      --color-background-danger: rgba(239, 68, 68, 0.14);
-      --color-text-primary: #eef2f8;
-      --color-text-secondary: #a4b0c5;
-      --color-text-tertiary: #79869d;
-      --color-text-info: #93c5fd;
-      --color-text-success: #6ee7b7;
-      --color-text-warning: #fcd34d;
-      --color-text-danger: #fca5a5;
-      --color-border-primary: #2d3648;
-      --color-border-secondary: #242c3c;
-      --color-ring-primary: #60a5fa;
-    }
-  }
+
   * { box-sizing: border-box; }
+
   html, body {
     margin: 0;
     padding: 0;
-    background: var(--color-background-primary);
-    color: var(--color-text-primary);
+    min-height: 100%;
+    background-color: var(--ui-bg-canvas);
+    background-image:
+      radial-gradient(640px 260px at 8% -4%, rgba(204, 213, 174, 0.26), transparent 65%),
+      radial-gradient(560px 280px at 96% 4%, rgba(212, 163, 115, 0.16), transparent 60%);
+    color: var(--ui-ink);
     font-family: var(--font-sans);
     font-size: 13px;
-    line-height: 1.5;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
   }
+
   .shell {
-    max-width: 920px;
+    max-width: 900px;
     margin: 0 auto;
-    padding: 16px;
+    padding: 16px 16px 24px;
     display: flex;
     flex-direction: column;
     gap: 14px;
   }
+
+  /* 顶部 Header */
   .header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 14px;
-    background: var(--color-background-secondary);
-    border: 1px solid var(--color-border-primary);
+    padding: 14px 16px;
+    background: var(--ui-bg-card);
+    border: 1px solid var(--ui-border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-card);
+    box-shadow: var(--ui-shadow-card);
+    position: relative;
+    overflow: hidden;
   }
+  .header::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--tea-green), var(--light-bronze), var(--papaya-whip));
+  }
+
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
+    flex: 1 1 280px;
   }
+  .brand-logo {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 11px;
+    box-shadow: 0 3px 8px rgba(102, 74, 44, 0.16);
+  }
+  .brand-meta { min-width: 0; flex: 1; }
   .brand-title {
-    font-size: 15px;
-    font-weight: 600;
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
   }
   .brand-sub {
+    margin-top: 2px;
     font-size: 12px;
-    color: var(--color-text-secondary);
+    color: var(--ui-ink-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -126,69 +251,131 @@
     gap: 8px;
     flex-wrap: wrap;
   }
+
+  /* 状态徽章 */
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
+    gap: 6px;
+    padding: 3px 10px;
     border-radius: 999px;
     font-size: 11px;
-    font-weight: 500;
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-tertiary);
-    color: var(--color-text-secondary);
+    font-weight: 600;
+    border: 1px solid var(--ui-border);
+    background: var(--ui-bg-subcard);
+    color: var(--ui-ink-2);
+  }
+  .badge .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
   }
   .badge.ok {
-    background: var(--color-background-success);
-    color: var(--color-text-success);
-    border-color: transparent;
+    background: var(--ui-ok-bg);
+    color: var(--ui-ok-ink);
+    border-color: var(--ui-ok-border);
+  }
+  .badge.ok .status-dot {
+    box-shadow: 0 0 0 3px rgba(127, 154, 91, 0.22);
   }
   .badge.warn {
-    background: var(--color-background-warning);
-    color: var(--color-text-warning);
-    border-color: transparent;
+    background: var(--ui-warn-bg);
+    color: var(--ui-warn-ink);
+    border-color: var(--ui-warn-border);
   }
   .badge.err {
-    background: var(--color-background-danger);
-    color: var(--color-text-danger);
-    border-color: transparent;
+    background: var(--ui-err-bg);
+    color: var(--ui-err-ink);
+    border-color: var(--ui-err-border);
   }
-  .badge.info {
-    background: var(--color-background-info);
-    color: var(--color-text-info);
-    border-color: transparent;
-  }
-  .tabs {
+
+  /* ==========================================================================
+     Uiverse Component 1: Sliding Segmented Pill Tabs
+     Source: Uiverse.io by @Yaya12085 (radio-input + gliding selection pill)
+     ========================================================================== */
+  .tabs-wrap {
     display: flex;
-    gap: 6px;
-    border-bottom: 1px solid var(--color-border-primary);
-    padding-bottom: 6px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .tabs-pill {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--ui-bg-track);
+    border: 1px solid var(--ui-border);
+    box-shadow: inset 0 1px 2px rgba(86, 62, 36, 0.08);
+    width: min(320px, 100%);
+    user-select: none;
+  }
+  .tab-glider {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: calc(50% - 4px);
+    border-radius: 999px;
+    background: var(--ui-bg-pill);
+    border: 1px solid var(--ui-border);
+    box-shadow: var(--ui-shadow-pill);
+    transition: transform 0.26s cubic-bezier(0.34, 1.4, 0.64, 1);
+    z-index: 0;
+    pointer-events: none;
+  }
+  .tabs-pill[data-active-tab="usage"] .tab-glider {
+    transform: translateX(100%);
   }
   .tab-btn {
-    border: 1px solid transparent;
+    position: relative;
+    z-index: 1;
+    border: none;
     background: transparent;
-    color: var(--color-text-secondary);
-    padding: 6px 12px;
-    border-radius: var(--radius-sm);
+    color: var(--ui-ink-2);
+    padding: 7px 14px;
+    border-radius: 999px;
     cursor: pointer;
-    font-size: 13px;
-    font-weight: 500;
-    transition: background 0.15s ease, color 0.15s ease;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: color 0.18s ease;
   }
-  .tab-btn:hover {
-    background: var(--color-background-secondary);
-    color: var(--color-text-primary);
+  .tab-btn:hover { color: var(--ui-ink); }
+  .tab-btn.active { color: var(--ui-ink); }
+  .tab-btn svg {
+    width: 14px;
+    height: 14px;
+    opacity: 0.78;
   }
-  .tab-btn.active {
-    background: var(--color-background-info);
-    color: var(--color-text-info);
-    border-color: var(--color-border-primary);
-  }
+  .tab-btn.active svg { opacity: 1; color: var(--bronze-deep); }
+
+  /* 面板切换 */
   .panel { display: none; flex-direction: column; gap: 14px; }
   .panel.active { display: flex; }
+
+  /* 卡片与步骤标题 */
   .card {
-    background: var(--color-background-secondary);
-    border: 1px solid var(--color-border-primary);
+    background: var(--ui-bg-card);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--radius-md);
+    padding: 15px 16px;
+    box-shadow: var(--ui-shadow-card);
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+  .subcard {
+    background: var(--ui-bg-subcard);
+    border: 1px solid var(--ui-border-soft);
     border-radius: var(--radius-md);
     padding: 14px;
     display: flex;
@@ -197,69 +384,288 @@
   }
   .card-head {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
+  }
+  .step-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ui-ink);
+  }
+  .step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--ui-step-bg);
+    color: var(--ui-step-ink);
+    border: 1px solid var(--ui-step-border);
+    font-size: 11px;
+    font-weight: 700;
+    font-family: var(--font-mono);
   }
   .card-title {
     font-size: 13.5px;
-    font-weight: 600;
+    font-weight: 700;
+    color: var(--ui-ink);
   }
   .card-desc {
     font-size: 12px;
-    color: var(--color-text-secondary);
+    color: var(--ui-ink-muted);
+    margin-top: 2px;
   }
+
+  /* ==========================================================================
+     Uiverse Component 2: Checkmark / Cross Elastic Toggle Switch
+     Source: Uiverse.io by @Galahhad (Toggle-switches/Galahhad_modern-quail-75.html)
+     ========================================================================== */
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .ui-switch {
+    --switch-width: 52px;
+    --switch-height: 28px;
+    --switch-bg: var(--ui-switch-bg);
+    --switch-checked-bg: var(--ui-switch-checked);
+    --circle-diameter: 22px;
+    --switch-offset: calc((var(--switch-height) - var(--circle-diameter)) / 2);
+    --switch-transition: all 0.22s cubic-bezier(0.27, 0.2, 0.25, 1.51);
+    --effect-width: calc(var(--circle-diameter) / 2);
+    --effect-height: calc(var(--effect-width) / 2 - 1px);
+
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+  .ui-switch .slider {
+    box-sizing: border-box;
+    width: var(--switch-width);
+    height: var(--switch-height);
+    background: var(--switch-bg);
+    border: 1px solid var(--ui-border);
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    position: relative;
+    transition: var(--switch-transition);
+    box-shadow: inset 0 1px 3px rgba(56, 46, 36, 0.16);
+  }
+  .ui-switch .slider::before {
+    content: "";
+    position: absolute;
+    width: var(--effect-width);
+    height: var(--effect-height);
+    left: calc(var(--switch-offset) + (var(--effect-width) / 2));
+    background: var(--cornsilk);
+    border-radius: 2px;
+    opacity: 0.72;
+    transition: all 0.2s ease-in-out;
+  }
+  .ui-switch .circle {
+    width: var(--circle-diameter);
+    height: var(--circle-diameter);
+    background: var(--cornsilk);
+    border-radius: 50%;
+    box-shadow: 0 2px 5px rgba(56, 46, 36, 0.24);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: absolute;
+    left: var(--switch-offset);
+    transition: var(--switch-transition);
+    z-index: 1;
+  }
+  .ui-switch svg {
+    position: absolute;
+    transition: var(--switch-transition);
+  }
+  .ui-switch .checkmark {
+    width: 11px;
+    height: 11px;
+    color: var(--ui-switch-check-ink);
+    transform: scale(0);
+  }
+  .ui-switch .cross {
+    width: 8px;
+    height: 8px;
+    color: #7d6d5a;
+    transform: scale(1);
+  }
+  .ui-switch.on .slider {
+    background: var(--switch-checked-bg);
+    border-color: rgba(102, 126, 67, 0.55);
+  }
+  .ui-switch.on .slider::before {
+    left: calc(100% - var(--effect-width) - (var(--effect-width) / 2) - var(--switch-offset));
+  }
+  .ui-switch.on .circle {
+    left: calc(100% - var(--circle-diameter) - var(--switch-offset));
+  }
+  .ui-switch.on .checkmark { transform: scale(1); }
+  .ui-switch.on .cross { transform: scale(0); }
+  .ui-switch:focus-visible .slider {
+    outline: 2px solid var(--light-bronze);
+    outline-offset: 2px;
+  }
+
+  /* ==========================================================================
+     Uiverse Component 3: Pulse Dot Radio Cards
+     Source: Uiverse.io by @Na3ar-17 (Radio-buttons/Na3ar-17_fast-turtle-85.html)
+     ========================================================================== */
   .seg-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
   .seg-card {
+    position: relative;
     text-align: left;
-    padding: 10px 12px;
+    padding: 12px 13px;
     border-radius: var(--radius-md);
-    border: 1.5px solid var(--color-border-primary);
-    background: var(--color-background-primary);
-    color: var(--color-text-primary);
+    border: 1.5px solid var(--ui-border);
+    background: var(--ui-bg-input);
+    color: var(--ui-ink);
     cursor: pointer;
     display: flex;
-    flex-direction: column;
-    gap: 3px;
-    transition: border-color 0.15s ease, background 0.15s ease;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    transition: transform 0.16s cubic-bezier(0.34, 1.4, 0.64, 1), border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
   }
   .seg-card:hover {
-    border-color: var(--color-ring-primary);
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-hover);
+    transform: translateY(-1px);
   }
   .seg-card.selected {
-    border-color: var(--color-ring-primary);
-    background: var(--color-background-info);
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-selected);
+    box-shadow: 0 4px 12px rgba(212, 163, 115, 0.22);
   }
-  .seg-name { font-weight: 600; font-size: 13px; }
-  .seg-hint { font-size: 11.5px; color: var(--color-text-secondary); }
+  .seg-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+  .seg-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--ui-icon-bg);
+    color: var(--ui-icon-ink);
+    border: 1px solid rgba(212, 163, 115, 0.45);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .seg-card.selected .seg-icon {
+    background: var(--tea-green);
+    color: #2f4318;
+    border-color: rgba(127, 154, 91, 0.55);
+  }
+  .seg-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .seg-name {
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--ui-ink);
+  }
+  .seg-hint {
+    font-size: 11.5px;
+    color: var(--ui-ink-muted);
+    line-height: 1.4;
+  }
+  .seg-radio {
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    border: 1.5px solid var(--ui-border-strong);
+    background: var(--ui-bg-card);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 2px;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  .seg-radio::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--cornsilk);
+    transform: scale(0);
+    transition: transform 0.18s cubic-bezier(0.27, 0.2, 0.25, 1.51);
+  }
+  .seg-card.selected .seg-radio {
+    background: var(--bronze-deep);
+    border-color: var(--bronze-deep);
+    animation: radio-pulse 0.65s ease-out;
+  }
+  .seg-card.selected .seg-radio::after {
+    transform: scale(1);
+  }
+  @keyframes radio-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(212, 163, 115, 0.55); }
+    70% { box-shadow: 0 0 0 8px rgba(212, 163, 115, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(212, 163, 115, 0); }
+  }
+
+  /* 预设模型胶囊 */
   .chip-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 7px;
   }
   .chip {
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-primary);
-    color: var(--color-text-primary);
+    border: 1px solid var(--ui-border);
+    background: var(--ui-bg-card);
+    color: var(--ui-ink-2);
     border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 12px;
+    padding: 5px 11px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
     cursor: pointer;
+    transition: all 0.15s ease;
   }
-  .chip:hover { border-color: var(--color-ring-primary); }
+  .chip:hover {
+    border-color: var(--light-bronze);
+    background: var(--ui-chip-hover-bg);
+    color: var(--ui-ink);
+  }
   .chip.selected {
-    background: var(--color-ring-primary);
-    color: #fff;
-    border-color: var(--color-ring-primary);
+    background: var(--light-bronze);
+    color: #2b1d10;
+    border-color: var(--bronze-deep);
+    box-shadow: 0 2px 6px rgba(212, 163, 115, 0.28);
   }
+
+  /* 表单布局与输入框 */
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: 11px 13px;
   }
   .field {
     display: flex;
@@ -268,8 +674,8 @@
   }
   .field label {
     font-size: 12px;
-    font-weight: 500;
-    color: var(--color-text-secondary);
+    font-weight: 600;
+    color: var(--ui-ink-2);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -277,104 +683,623 @@
   }
   input[type="text"], input[type="number"], select {
     width: 100%;
-    padding: 7px 10px;
+    padding: 8px 11px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-primary);
-    color: var(--color-text-primary);
+    border: 1px solid var(--ui-border);
+    background: var(--ui-bg-input);
+    color: var(--ui-ink);
     font-family: inherit;
     font-size: 12.5px;
     outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 30px;
+    background-image: var(--ui-select-arrow);
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 12px;
+    cursor: pointer;
+  }
+  select option, select optgroup {
+    background-color: var(--ui-bg-card);
+    color: var(--ui-ink);
   }
   input:focus, select:focus {
-    border-color: var(--color-ring-primary);
+    border-color: var(--light-bronze);
+    box-shadow: 0 0 0 3px var(--bronze-soft);
   }
-  .switch-row {
+  input::placeholder {
+    color: var(--ui-ink-muted);
+    opacity: 0.78;
+  }
+
+  /* ==========================================================================
+     分组模型选择器 (替换原生超长 <select>)
+     ========================================================================== */
+  .model-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .picker-trigger {
+    width: 100%;
+    text-align: left;
+    padding: 10px 13px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--ui-border);
+    background: var(--ui-bg-card);
+    color: var(--ui-ink);
+    font-family: inherit;
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  }
+  .picker-trigger:hover {
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-input);
+  }
+  .picker-trigger[aria-expanded="true"] {
+    border-color: var(--light-bronze);
+    box-shadow: 0 0 0 3px var(--bronze-soft);
+  }
+  .picker-trigger-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 160px;
+    flex: 1 1 200px;
+  }
+  .picker-trigger-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--ui-picker-icon-bg);
+    color: var(--ui-picker-icon-ink);
+    border: 1px solid rgba(127, 154, 91, 0.4);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .picker-trigger-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .picker-trigger-title-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .picker-trigger-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ui-ink);
+  }
+  .picker-tier-badge {
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--light-bronze);
+    color: #2b1d10;
+  }
+  .picker-trigger-id {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ui-ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .picker-trigger-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+  .picker-toggle-text {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ui-toggle-pill-ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--ui-toggle-pill-bg);
+    border: 1px solid var(--ui-border-soft);
+  }
+  .picker-caret {
+    transition: transform 0.2s ease;
+  }
+  .picker-trigger[aria-expanded="true"] .picker-caret {
+    transform: rotate(180deg);
+  }
+
+  .picker-panel {
+    border: 1px solid var(--ui-border);
+    border-radius: var(--radius-md);
+    background: var(--ui-bg-card);
+    box-shadow: var(--ui-shadow-card);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .picker-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .picker-search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .picker-search-icon {
+    position: absolute;
+    left: 10px;
+    color: var(--ui-ink-muted);
+    pointer-events: none;
+    display: inline-flex;
+  }
+  .picker-search-wrap input[type="text"] {
+    padding-left: 31px;
+    padding-right: 30px;
+  }
+  .picker-search-clear {
+    position: absolute;
+    right: 7px;
+    border: none;
+    background: var(--ui-bg-subcard);
+    color: var(--ui-ink-muted);
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .picker-search-clear:hover {
+    background: var(--ui-chip-hover-bg);
+    color: var(--ui-ink);
+  }
+  .picker-cats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .cat-pill {
+    border: 1px solid var(--ui-border);
+    background: var(--ui-bg-input);
+    color: var(--ui-ink-2);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .cat-pill:hover {
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-hover);
+  }
+  .cat-pill.active {
+    background: var(--ui-cat-active-bg);
+    color: var(--ui-cat-active-ink);
+    border-color: var(--ui-cat-active-border);
+  }
+
+  .model-picker-list {
+    max-height: 310px;
+    overflow-y: auto;
+    padding-right: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .model-picker-list::-webkit-scrollbar {
+    width: 6px;
+  }
+  .model-picker-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .model-picker-list::-webkit-scrollbar-thumb {
+    background: var(--ui-border);
+    border-radius: 999px;
+  }
+  .model-picker-list::-webkit-scrollbar-thumb:hover {
+    background: var(--light-bronze);
+  }
+
+  .picker-group-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ui-ink-muted);
+    letter-spacing: 0.03em;
+    padding: 2px 4px 0;
+  }
+  .model-family-card {
+    border: 1px solid var(--ui-border-soft);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    background: var(--ui-bg-input);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .model-family-card:hover {
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-hover);
+  }
+  .model-family-card.selected {
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-selected);
+    box-shadow: 0 2px 8px rgba(212, 163, 115, 0.18);
+  }
+  .family-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
   }
-  .toggle {
-    position: relative;
-    width: 40px;
-    height: 22px;
+  .family-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .family-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ui-ink);
+  }
+  .family-tag {
+    padding: 1px 7px;
     border-radius: 999px;
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-tertiary);
+    font-size: 10.5px;
+    font-weight: 600;
+    border: 1px solid var(--ui-border-soft);
+    background: var(--ui-bg-subcard);
+    color: var(--ui-ink-2);
+  }
+  .family-tag.tag-new {
+    background: var(--ui-ok-bg);
+    color: var(--ui-ok-ink);
+    border-color: var(--ui-ok-border);
+  }
+  .family-tag.tag-warn {
+    background: var(--ui-warn-bg);
+    color: var(--ui-warn-ink);
+    border-color: var(--ui-warn-border);
+  }
+  .quota-meter {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ui-ink-muted);
+  }
+  .quota-bar {
+    width: 44px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ui-border-soft);
+    overflow: hidden;
+  }
+  .quota-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--tea-accent);
+  }
+  .quota-fill.low {
+    background: var(--light-bronze);
+  }
+
+  .tier-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tier-pill {
+    border: 1px solid var(--ui-border);
+    background: var(--ui-bg-card);
+    color: var(--ui-ink-2);
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
     cursor: pointer;
-    padding: 0;
-    flex-shrink: 0;
+    transition: all 0.14s ease;
   }
-  .toggle::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--color-text-secondary);
-    transition: transform 0.16s ease, background 0.16s ease;
+  .tier-pill:hover {
+    border-color: var(--light-bronze);
+    background: var(--ui-chip-hover-bg);
+    color: var(--ui-ink);
   }
-  .toggle.on {
-    background: var(--color-ring-primary);
-    border-color: var(--color-ring-primary);
+  .tier-pill.selected {
+    background: var(--light-bronze);
+    color: #2b1d10;
+    border-color: var(--bronze-deep);
+    box-shadow: 0 1px 4px rgba(212, 163, 115, 0.35);
   }
-  .toggle.on::after {
-    transform: translateX(18px);
-    background: #fff;
+  .alias-hint {
+    font-size: 11.5px;
+    color: var(--ui-ink-muted);
+  }
+
+  /* 高级参数折叠 */
+  details.adv-box {
+    border: 1px dashed var(--ui-border);
+    border-radius: var(--radius-md);
+    padding: 10px 13px;
+    background: var(--ui-adv-bg);
+  }
+  details.adv-box summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ui-ink-2);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    user-select: none;
+  }
+  details.adv-box summary::-webkit-details-marker { display: none; }
+  details.adv-box summary::after {
+    content: "▾";
+    font-size: 12px;
+    color: var(--ui-ink-muted);
+    transition: transform 0.2s ease;
+  }
+  details.adv-box[open] summary::after {
+    transform: rotate(180deg);
+  }
+  details.adv-box[open] .adv-inner {
+    margin-top: 12px;
+    padding-top: 11px;
+    border-top: 1px solid var(--ui-border-soft);
+  }
+
+  /* ==========================================================================
+     Uiverse Component 4: 3D Tactile Pushable Buttons
+     Source: Uiverse.io by @Voxybuns (Buttons/Voxybuns_lucky-fireant-71.html)
+     ========================================================================== */
+  .action-dock {
+    position: sticky;
+    bottom: 8px;
+    z-index: 5;
+    background: var(--ui-bg-dock);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--radius-md);
+    padding: 11px 13px;
+    box-shadow: var(--ui-shadow-card);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
   .btn-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
   }
-  button.btn {
-    padding: 7px 13px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-primary);
-    color: var(--color-text-primary);
+  .btn-spacer { flex: 1 1 auto; }
+
+  button.tactile-btn {
+    --btn-surface: var(--ui-btn-surface);
+    --btn-ink: var(--ui-btn-ink);
+    --btn-outline: var(--ui-btn-outline);
+    --btn-hover: var(--ui-btn-hover);
+    --btn-radius: 9px;
+
+    position: relative;
+    padding: 0;
+    border: none;
+    border-radius: var(--btn-radius);
+    background: var(--btn-outline);
+    cursor: pointer;
     font-family: inherit;
     font-size: 12.5px;
-    font-weight: 500;
-    cursor: pointer;
+    font-weight: 600;
+    margin-top: 3px;
+    user-select: none;
   }
-  button.btn:hover:not(:disabled) {
-    border-color: var(--color-ring-primary);
+  button.tactile-btn .btn-top {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--btn-outline);
+    border-radius: var(--btn-radius);
+    padding: 7px 14px;
+    background: var(--btn-surface);
+    color: var(--btn-ink);
+    transform: translateY(-3px);
+    transition: transform 0.1s ease, background 0.15s ease;
+    white-space: nowrap;
   }
-  button.btn.primary {
-    background: var(--color-ring-primary);
-    border-color: var(--color-ring-primary);
-    color: #fff;
+  button.tactile-btn:hover:not(:disabled) .btn-top {
+    transform: translateY(-4px);
+    background: var(--btn-hover);
   }
-  button.btn:disabled {
+  button.tactile-btn:active:not(:disabled) .btn-top {
+    transform: translateY(0);
+  }
+
+  button.tactile-btn.primary {
+    --btn-surface: var(--ui-btn-primary-surface);
+    --btn-ink: var(--ui-btn-primary-ink);
+    --btn-outline: var(--ui-btn-primary-outline);
+    --btn-hover: var(--ui-btn-primary-hover);
+  }
+
+  button.tactile-btn.sage {
+    --btn-surface: var(--ui-btn-sage-surface);
+    --btn-ink: var(--ui-btn-sage-ink);
+    --btn-outline: var(--ui-btn-sage-outline);
+    --btn-hover: var(--ui-btn-sage-hover);
+  }
+
+  button.tactile-btn.ghost {
+    --btn-surface: var(--ui-bg-card);
+    --btn-ink: var(--ui-ink-muted);
+    --btn-outline: var(--ui-border-strong);
+  }
+  button.tactile-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
   }
+  button.tactile-btn:disabled .btn-top {
+    transform: translateY(-1px);
+  }
+
+  /* 轻巧主题切换按钮 */
+  .theme-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--ui-border);
+    background: var(--ui-bg-subcard);
+    color: var(--ui-ink-2);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .theme-btn:hover {
+    border-color: var(--light-bronze);
+    background: var(--ui-bg-hover);
+    color: var(--ui-ink);
+  }
+
+  /* ==========================================================================
+     Uiverse Component 5: Line Wobble Progress Bar + Banner
+     Source: Uiverse.io by @G4b413l (loaders/G4b413l_brave-wasp-99.html)
+     ========================================================================== */
   .banner {
-    padding: 9px 12px;
+    padding: 10px 13px;
     border-radius: var(--radius-sm);
     font-size: 12.5px;
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-tertiary);
+    border: 1px solid var(--ui-border);
+    background: var(--ui-info-bg);
+    color: var(--ui-info-ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    word-break: break-word;
   }
-  .banner.ok { background: var(--color-background-success); color: var(--color-text-success); border-color: transparent; }
-  .banner.warn { background: var(--color-background-warning); color: var(--color-text-warning); border-color: transparent; }
-  .banner.err { background: var(--color-background-danger); color: var(--color-text-danger); border-color: transparent; }
-  .banner.info { background: var(--color-background-info); color: var(--color-text-info); border-color: transparent; }
+  .banner.ok { background: var(--ui-ok-bg); color: var(--ui-ok-ink); border-color: var(--ui-ok-border); }
+  .banner.warn { background: var(--ui-warn-bg); color: var(--ui-warn-ink); border-color: var(--ui-warn-border); }
+  .banner.err { background: var(--ui-err-bg); color: var(--ui-err-ink); border-color: var(--ui-err-border); }
+  .banner.info { background: var(--ui-info-bg); color: var(--ui-info-ink); border-color: var(--ui-border); }
+
+  .line-wobble {
+    --uib-size: 86px;
+    --uib-speed: 1.45s;
+    --uib-color: var(--bronze-deep);
+    --uib-line-weight: 4px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--uib-line-weight);
+    width: var(--uib-size);
+    border-radius: calc(var(--uib-line-weight) / 2);
+    overflow: hidden;
+    flex-shrink: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  .line-wobble::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-color: var(--uib-color);
+    opacity: 0.18;
+  }
+  .line-wobble::after {
+    content: "";
+    height: 100%;
+    width: 100%;
+    border-radius: calc(var(--uib-line-weight) / 2);
+    animation: line-wobble-anim var(--uib-speed) ease-in-out infinite;
+    transform: translateX(-90%);
+    background-color: var(--uib-color);
+  }
+  @keyframes line-wobble-anim {
+    0%, 100% { transform: translateX(-90%); }
+    50% { transform: translateX(90%); }
+  }
+
+  /* 诊断 & 用量仪表盘 */
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+    gap: 10px;
+  }
+  .stat-box {
+    padding: 11px 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--ui-border-soft);
+    border-left: 3.5px solid var(--tea-green);
+    background: var(--ui-bg-input);
+  }
+  .stat-box:nth-child(even) {
+    border-left-color: var(--light-bronze);
+  }
+  .stat-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ui-ink-muted);
+    letter-spacing: 0.02em;
+  }
+  .stat-val {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ui-ink);
+    margin-top: 3px;
+    word-break: break-word;
+  }
+
   .conv-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 9px;
   }
   .conv-row {
-    padding: 10px 12px;
+    padding: 11px 13px;
     border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-primary);
-    background: var(--color-background-primary);
+    border: 1px solid var(--ui-border-soft);
+    background: var(--ui-bg-input);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -386,117 +1311,199 @@
     flex: 1 1 260px;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 5px;
   }
   .conv-title {
-    font-weight: 600;
+    font-weight: 700;
     font-size: 13px;
+    color: var(--ui-ink);
     word-break: break-word;
   }
   .conv-meta {
     font-size: 11.5px;
-    color: var(--color-text-tertiary);
+    color: var(--ui-ink-2);
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
-  .stats-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 8px;
+  .meta-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--ui-bg-subcard);
+    border: 1px solid var(--ui-border-soft);
   }
-  .stat-box {
-    padding: 10px 12px;
+
+  .empty-state {
+    padding: 18px 14px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-secondary);
-    background: var(--color-background-primary);
-  }
-  .stat-label { font-size: 11.5px; color: var(--color-text-secondary); }
-  .stat-val { font-size: 15px; font-weight: 600; margin-top: 2px; word-break: break-word; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
-  details summary {
-    cursor: pointer;
+    border: 1px dashed var(--ui-border);
+    background: var(--ui-bg-subcard);
+    color: var(--ui-ink-muted);
+    text-align: center;
     font-size: 12.5px;
-    font-weight: 600;
-    color: var(--color-text-secondary);
   }
+
+  .mono { font-family: var(--font-mono); font-size: 11.5px; }
   .hidden { display: none !important; }
+
+  @media (max-width: 580px) {
+    .shell { padding: 12px 11px 20px; }
+    .seg-grid { grid-template-columns: 1fr; }
+    .btn-spacer { display: none; }
+    .action-dock { position: static; }
+    .brand-sub { white-space: normal; }
+    .picker-trigger-right { width: 100%; justify-content: flex-end; }
+  }
 </style>
 </head>
 <body>
 <div class="shell">
-  <div class="header">
+  <header class="header">
     <div class="brand">
-      <svg width="34" height="34" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-        <rect x="14" y="20" width="100" height="88" rx="18" fill="#1F2937" stroke="#60A5FA" stroke-width="5"/>
-        <rect x="26" y="34" width="18" height="18" rx="5" fill="#34D399"/>
-        <path d="M54 43H100" stroke="#F9FAFB" stroke-width="7" stroke-linecap="round"/>
-        <path d="M28 66H94" stroke="#93C5FD" stroke-width="6" stroke-linecap="round"/>
-        <path d="M28 84H74" stroke="#60A5FA" stroke-width="6" stroke-linecap="round"/>
-        <path d="M96 73L100 81L108 85L100 89L96 97L92 89L84 85L92 81L96 73Z" fill="#FBBF24"/>
+      <!-- 契合 5 色暖色盘的插件 Logo -->
+      <svg class="brand-logo" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+        <rect width="128" height="128" rx="28" fill="#3B3026"/>
+        <rect x="14" y="22" width="100" height="84" rx="18" fill="#4D3E30" stroke="#D4A373" stroke-width="5"/>
+        <rect x="26" y="35" width="20" height="20" rx="6" fill="#CCD5AE"/>
+        <path d="M56 45H100" stroke="#FEFAE0" stroke-width="7.5" stroke-linecap="round"/>
+        <path d="M27 68H93" stroke="#E9EDC9" stroke-width="6.5" stroke-linecap="round"/>
+        <path d="M27 86H72" stroke="#FAEDCD" stroke-width="6.5" stroke-linecap="round"/>
+        <path d="M97 73L101 82L110 86L101 90L97 99L93 90L84 86L93 82L97 73Z" fill="#D4A373"/>
       </svg>
-      <div>
+      <div class="brand-meta">
         <div class="brand-title">
           <span>AGY Title 设置</span>
-          <span id="rpcBadge" class="badge">检查中</span>
+          <span id="rpcBadge" class="badge"><span class="status-dot"></span><span>检查中</span></span>
           <span id="dirtyBadge" class="badge warn hidden">未保存修改</span>
         </div>
         <div id="activeSummary" class="brand-sub">正在加载配置与本机环境…</div>
       </div>
     </div>
     <div class="header-actions">
-      <button id="refreshBtn" class="btn" type="button">刷新状态</button>
+      <button id="themeToggleBtn" class="theme-btn" type="button" title="切换暖米浅色 / 焙茶深色">切换明暗</button>
+      <button id="refreshBtn" class="tactile-btn" type="button">
+        <span class="btn-top">刷新状态</span>
+      </button>
     </div>
-  </div>
+  </header>
 
   <div id="globalAlert" class="banner hidden"></div>
 
-  <div class="tabs" role="tablist">
-    <button class="tab-btn active" data-tab="model" role="tab" type="button">模型设置</button>
-    <button class="tab-btn" data-tab="usage" role="tab" type="button">状态与用量</button>
+  <div class="tabs-wrap">
+    <div id="tabsPill" class="tabs-pill" data-active-tab="model" role="tablist">
+      <span class="tab-glider" aria-hidden="true"></span>
+      <button class="tab-btn active" data-tab="model" role="tab" aria-selected="true" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l1.9 4.2L18 9.1l-4.1 1.9L12 15l-1.9-4L6 9.1l4.1-1.9L12 3z"/>
+          <path d="M5 17l.9 2L8 20l-2.1 1-.9 2-.9-2L2 20l2.1-1L5 17z"/>
+        </svg>
+        <span>模型设置</span>
+      </button>
+      <button class="tab-btn" data-tab="usage" role="tab" aria-selected="false" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18"/>
+          <path d="M7 14l4-4 4 3 5-6"/>
+        </svg>
+        <span>状态与用量</span>
+      </button>
+    </div>
   </div>
 
   <!-- Tab 1: 模型设置 -->
-  <section id="tab-model" class="panel active">
+  <section id="tab-model" class="panel active" role="tabpanel">
     <div class="card">
       <div class="switch-row">
         <div>
           <div class="card-title">自动维护会话标题</div>
           <div class="card-desc">每轮对话结束后，通过后台 Worker 读取最近轮次并以「类别 emoji + 对象｜目标」实时更新标题。</div>
         </div>
-        <button id="enabledToggle" class="toggle on" type="button" aria-label="切换自动命名"></button>
+        <button id="enabledToggle" class="ui-switch on" type="button" role="switch" aria-checked="true" aria-label="切换自动命名">
+          <span class="slider">
+            <span class="circle">
+              <svg class="cross" viewBox="0 0 365.696 365.696" aria-hidden="true">
+                <path fill="currentColor" d="M243.188 182.86 356.32 69.726c12.5-12.5 12.5-32.766 0-45.247L341.238 9.398c-12.504-12.503-32.77-12.503-45.25 0L182.86 122.528 69.727 9.374c-12.5-12.5-32.766-12.5-45.247 0L9.375 24.457c-12.5 12.504-12.5 32.77 0 45.25l113.152 113.152L9.398 295.99c-12.503 12.503-12.503 32.769 0 45.25L24.48 356.32c12.5 12.5 32.766 12.5 45.247 0l113.132-113.132L295.99 356.32c12.503 12.5 32.769 12.5 45.25 0l15.081-15.082c12.5-12.504 12.5-32.77 0-45.25z"/>
+              </svg>
+              <svg class="checkmark" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" d="M9.707 19.121a.997.997 0 0 1-1.414 0l-5.646-5.647a1.5 1.5 0 0 1 0-2.121l.707-.707a1.5 1.5 0 0 1 2.121 0L9 14.171l9.525-9.525a1.5 1.5 0 0 1 2.121 0l.707.707a1.5 1.5 0 0 1 0 2.121z"/>
+              </svg>
+            </span>
+          </span>
+        </button>
       </div>
     </div>
 
     <div class="card">
       <div class="card-head">
         <div>
-          <div class="card-title">1. 选择命名模型后端（Provider）</div>
+          <div class="step-title">
+            <span class="step-num">01</span>
+            <span>选择命名模型后端（Provider）</span>
+          </div>
           <div class="card-desc">支持 Antigravity 内置轻量模型、OpenCode 请求体直连，或标准直连 API。</div>
         </div>
       </div>
 
-      <div class="seg-grid" id="providerGrid">
-        <button class="seg-card" type="button" data-provider="agy">
-          <span class="seg-name">AGY 内置模型（默认）</span>
-          <span class="seg-hint">零外部 Key，调用后自动清理临时会话</span>
+      <div class="seg-grid" id="providerGrid" role="radiogroup" aria-label="命名模型后端">
+        <button class="seg-card" type="button" role="radio" aria-checked="false" data-provider="agy">
+          <div class="seg-body">
+            <span class="seg-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2L12 2Z"/></svg>
+            </span>
+            <div class="seg-text">
+              <span class="seg-name">AGY 内置模型（默认）</span>
+              <span class="seg-hint">零外部 Key，调用后自动清理临时会话</span>
+            </div>
+          </div>
+          <span class="seg-radio" aria-hidden="true"></span>
         </button>
-        <button class="seg-card" type="button" data-provider="opencode">
-          <span class="seg-name">OpenCode 请求体直连</span>
-          <span class="seg-hint">自动读取 opencode.json 与 small_model</span>
+
+        <button class="seg-card" type="button" role="radio" aria-checked="false" data-provider="opencode">
+          <div class="seg-body">
+            <span class="seg-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </span>
+            <div class="seg-text">
+              <span class="seg-name">OpenCode 请求体直连</span>
+              <span class="seg-hint">自动读取 opencode.json 与 small_model</span>
+            </div>
+          </div>
+          <span class="seg-radio" aria-hidden="true"></span>
         </button>
-        <button class="seg-card" type="button" data-provider="gemini">
-          <span class="seg-name">Gemini 原生 API</span>
-          <span class="seg-hint">直连 Google Gemini generateContent</span>
+
+        <button class="seg-card" type="button" role="radio" aria-checked="false" data-provider="gemini">
+          <div class="seg-body">
+            <span class="seg-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 9 12 22 5 9 12 2"/></svg>
+            </span>
+            <div class="seg-text">
+              <span class="seg-name">Gemini 原生 API</span>
+              <span class="seg-hint">直连 Google Gemini generateContent</span>
+            </div>
+          </div>
+          <span class="seg-radio" aria-hidden="true"></span>
         </button>
-        <button class="seg-card" type="button" data-provider="openai_compat">
-          <span class="seg-name">OpenAI 兼容 API</span>
-          <span class="seg-hint">直连 OpenAI / DeepSeek / 中转站 / Ollama</span>
+
+        <button class="seg-card" type="button" role="radio" aria-checked="false" data-provider="openai_compat">
+          <div class="seg-body">
+            <span class="seg-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
+            </span>
+            <div class="seg-text">
+              <span class="seg-name">OpenAI 兼容 API</span>
+              <span class="seg-hint">直连 OpenAI / DeepSeek / 中转站 / Ollama</span>
+            </div>
+          </div>
+          <span class="seg-radio" aria-hidden="true"></span>
         </button>
       </div>
 
+      <div class="step-title" style="margin-top: 2px;">
+        <span class="step-num">02</span>
+        <span>配置模型与连接</span>
+      </div>
+
       <!-- AGY 内置配置区 -->
-      <div id="secAgy" class="card" style="background: var(--color-background-primary);">
+      <div id="secAgy" class="subcard">
         <div class="card-head">
           <div>
             <div class="card-title">AGY 内置模型与本机真实模型列表</div>
@@ -506,8 +1513,44 @@
         <div class="chip-row" id="agyPresets"></div>
         <div class="form-grid">
           <div class="field" style="grid-column: 1 / -1;">
-            <label for="agyModelSelect">从本机真实模型列表选择</label>
-            <select id="agyModelSelect"></select>
+            <label for="agyPickerTrigger">从本机模型家族与档位选择</label>
+            <div id="agyModelSelect" class="model-picker">
+              <button id="agyPickerTrigger" class="picker-trigger" type="button" aria-expanded="false">
+                <div class="picker-trigger-main">
+                  <span class="picker-trigger-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2L12 2Z"/></svg>
+                  </span>
+                  <div class="picker-trigger-info">
+                    <div class="picker-trigger-title-row">
+                      <span id="agyPickedFamily" class="picker-trigger-name">flash_lite</span>
+                      <span id="agyPickedTier" class="picker-tier-badge">内置别名</span>
+                    </div>
+                    <div id="agyPickedId" class="picker-trigger-id">flash_lite</div>
+                  </div>
+                </div>
+                <div class="picker-trigger-right">
+                  <span id="agyPickedQuota" class="quota-meter hidden"></span>
+                  <span class="picker-toggle-text">
+                    <span id="agyPickerCountText">展开列表</span>
+                    <svg class="picker-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </span>
+                </div>
+              </button>
+
+              <div id="agyPickerPanel" class="picker-panel hidden">
+                <div class="picker-toolbar">
+                  <div class="picker-search-wrap">
+                    <span class="picker-search-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    </span>
+                    <input id="agyModelSearch" type="text" placeholder="搜索模型族、档位或 ID（如 flash、claude、low）…" />
+                    <button id="agySearchClear" class="picker-search-clear hidden" type="button" title="清空搜索">✕</button>
+                  </div>
+                  <div id="agyCategoryBar" class="picker-cats"></div>
+                </div>
+                <div id="agyPickerList" class="model-picker-list"></div>
+              </div>
+            </div>
           </div>
           <div class="field">
             <label for="agyModelInput">当前模型标识（或手动输入）</label>
@@ -521,7 +1564,7 @@
               <option value="cli">cli（强制使用 agy CLI）</option>
             </select>
           </div>
-          <div class="field">
+          <div class="field" style="grid-column: 1 / -1;">
             <label for="agyBinInput">agy CLI 可执行路径（可选）</label>
             <input id="agyBinInput" type="text" placeholder="留空自动搜索 PATH 中的 agy" />
           </div>
@@ -529,7 +1572,7 @@
       </div>
 
       <!-- OpenCode 直连配置区 -->
-      <div id="secOpencode" class="card hidden" style="background: var(--color-background-primary);">
+      <div id="secOpencode" class="subcard hidden">
         <div class="card-head">
           <div>
             <div class="card-title">OpenCode 模型与协议</div>
@@ -579,7 +1622,7 @@
       </div>
 
       <!-- Gemini / OpenAI 兼容直连区 -->
-      <div id="secDirect" class="card hidden" style="background: var(--color-background-primary);">
+      <div id="secDirect" class="subcard hidden">
         <div class="card-title">直连标准 API 与常用预设</div>
         <div class="chip-row" id="directPresets">
           <button class="chip" type="button" data-provider="gemini" data-model="gemini-2.5-flash-lite" data-base="" data-env="GEMINI_API_KEY">Gemini 2.5 Flash-Lite</button>
@@ -597,7 +1640,7 @@
             <label for="directBaseUrlInput">API Base URL（可选，Gemini 留空走官方）</label>
             <input id="directBaseUrlInput" type="text" placeholder="https://api.openai.com/v1" />
           </div>
-          <div class="field">
+          <div class="field" style="grid-column: 1 / -1;">
             <label for="directKeyEnvInput">
               <span>API Key 环境变量名（不存明文密钥）</span>
               <span id="directKeyStatus" class="mono"></span>
@@ -607,9 +1650,14 @@
         </div>
       </div>
 
-      <details>
-        <summary>高级运行参数（轮次预算、思考深度、超时与并发限制）</summary>
-        <div class="form-grid" style="margin-top: 10px;">
+      <details class="adv-box">
+        <summary>
+          <span class="step-title">
+            <span class="step-num">03</span>
+            <span>高级运行参数（轮次预算、思考深度、超时与并发限制）</span>
+          </span>
+        </summary>
+        <div class="adv-inner form-grid">
           <div class="field">
             <label for="effortSelect">推理强度 (reasoning_effort)</label>
             <select id="effortSelect">
@@ -639,19 +1687,31 @@
           </div>
         </div>
       </details>
+    </div>
 
+    <!-- 粘性操作底栏 -->
+    <div class="action-dock">
       <div class="btn-row">
-        <button id="saveBtn" class="btn primary" type="button">保存配置</button>
-        <button id="checkDraftBtn" class="btn" type="button">仅校验凭证与端点</button>
-        <button id="testSampleBtn" class="btn" type="button">试跑一次命名测试</button>
-        <button id="resetBtn" class="btn" type="button">恢复默认配置</button>
+        <button id="saveBtn" class="tactile-btn primary" type="button">
+          <span id="saveBtnLabel" class="btn-top">保存配置</span>
+        </button>
+        <button id="checkDraftBtn" class="tactile-btn" type="button">
+          <span class="btn-top">仅校验凭证与端点</span>
+        </button>
+        <button id="testSampleBtn" class="tactile-btn sage" type="button">
+          <span class="btn-top">试跑一次命名测试</span>
+        </button>
+        <span class="btn-spacer"></span>
+        <button id="resetBtn" class="tactile-btn ghost" type="button">
+          <span class="btn-top">恢复默认配置</span>
+        </button>
       </div>
       <div id="testResultBox" class="banner hidden"></div>
     </div>
   </section>
 
   <!-- Tab 2: 状态与用量 -->
-  <section id="tab-usage" class="panel">
+  <section id="tab-usage" class="panel" role="tabpanel">
     <div class="card">
       <div class="card-title">插件环境诊断 (Doctor)</div>
       <div id="doctorStats" class="stats-grid"></div>
@@ -766,24 +1826,8 @@
     }
 
     reportSize() {
-      const h = Math.max(240, document.documentElement.scrollHeight);
+      const h = Math.max(260, document.documentElement.scrollHeight);
       this.notify("ui/notifications/size-changed", { height: h });
-    }
-  }
-
-  function applyHostContext(ctx) {
-    if (!ctx || typeof ctx !== "object") return;
-    if (ctx.theme === "dark" || ctx.theme === "light") {
-      document.documentElement.setAttribute("data-theme", ctx.theme);
-      document.documentElement.style.colorScheme = ctx.theme;
-    }
-    const vars = ctx.styles && ctx.styles.variables;
-    if (vars && typeof vars === "object") {
-      for (const [k, v] of Object.entries(vars)) {
-        if (typeof v === "string" && k.startsWith("--")) {
-          document.documentElement.style.setProperty(k, v);
-        }
-      }
     }
   }
 
@@ -793,25 +1837,100 @@
     dirty: false,
     activeTab: "model",
     receivedToolResult: false,
+    manualTheme: false,
+    hostTheme: null,
+    pickerOpen: false,
+    pickerQuery: "",
+    pickerCategory: "all",
+    agyGrouped: [],
+    agyAliases: [],
   };
 
   const $ = (id) => document.getElementById(id);
 
-  function showBanner(elId, msg, kind = "info") {
+  const BRAND_COLOR_KEYS = new Set([
+    "--tea-green",
+    "--beige",
+    "--cornsilk",
+    "--papaya-whip",
+    "--light-bronze",
+  ]);
+
+  function resolveEffectiveTheme() {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") return attr;
+    if (state.hostTheme === "dark" || state.hostTheme === "light") return state.hostTheme;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+
+  function applyTheme(theme) {
+    if (theme !== "dark" && theme !== "light") return;
+    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.style.colorScheme = theme;
+    updateThemeButtonLabel();
+  }
+
+  function updateThemeButtonLabel() {
+    const btn = $("themeToggleBtn");
+    if (!btn) return;
+    const isDark = resolveEffectiveTheme() === "dark";
+    btn.textContent = isDark ? "☀ 暖米浅色" : "☾ 焙茶深色";
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "dark" || ctx.theme === "light") {
+      state.hostTheme = ctx.theme;
+      if (!state.manualTheme) {
+        applyTheme(ctx.theme);
+      }
+    }
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) {
+        if (
+          typeof v === "string"
+          && k.startsWith("--")
+          && !k.startsWith("--color-")
+          && !k.startsWith("--ui-")
+          && !BRAND_COLOR_KEYS.has(k)
+        ) {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+  }
+
+  function showBanner(elId, msg, kind = "info", loading = false) {
     const el = $(elId);
     if (!msg) {
       el.className = "banner hidden";
-      el.textContent = "";
+      el.innerHTML = "";
       return;
     }
     el.className = `banner ${kind}`;
-    el.textContent = msg;
+    el.innerHTML = "";
+    const textSpan = document.createElement("span");
+    textSpan.textContent = msg;
+    el.appendChild(textSpan);
+    if (loading) {
+      const loader = document.createElement("div");
+      loader.className = "line-wobble";
+      loader.setAttribute("aria-hidden", "true");
+      el.appendChild(loader);
+    }
   }
 
   function setActiveTab(tab) {
     state.activeTab = tab;
+    const pill = $("tabsPill");
+    if (pill) pill.dataset.activeTab = tab;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === tab);
+      const isSelected = btn.dataset.tab === tab;
+      btn.classList.toggle("active", isSelected);
+      btn.setAttribute("aria-selected", isSelected ? "true" : "false");
     });
     document.querySelectorAll(".panel").forEach((panel) => {
       panel.classList.toggle("active", panel.id === `tab-${tab}`);
@@ -835,7 +1954,10 @@
   function markDirty(isDirty = true) {
     state.dirty = isDirty;
     $("dirtyBadge").classList.toggle("hidden", !isDirty);
-    $("saveBtn").textContent = isDirty ? "保存配置 *" : "保存配置";
+    const label = $("saveBtnLabel");
+    if (label) {
+      label.textContent = isDirty ? "保存配置 *" : "保存配置";
+    }
   }
 
   function updateEnvStatusLabel(elId, envName) {
@@ -848,10 +1970,10 @@
     }
     if (Object.prototype.hasOwnProperty.call(keys, name)) {
       el.textContent = keys[name] ? "✓ 已检测到" : "✕ 未检测到";
-      el.style.color = keys[name] ? "var(--color-text-success)" : "var(--color-text-warning)";
+      el.style.color = keys[name] ? "var(--ui-ok-ink)" : "var(--ui-warn-ink)";
     } else {
       el.textContent = "待校验";
-      el.style.color = "var(--color-text-tertiary)";
+      el.style.color = "var(--ui-ink-muted)";
     }
   }
 
@@ -859,9 +1981,14 @@
     const d = state.draft;
     if (!d) return;
 
-    $("enabledToggle").classList.toggle("on", !!d.enabled);
+    const toggleEl = $("enabledToggle");
+    toggleEl.classList.toggle("on", !!d.enabled);
+    toggleEl.setAttribute("aria-checked", d.enabled ? "true" : "false");
+
     document.querySelectorAll("#providerGrid .seg-card").forEach((card) => {
-      card.classList.toggle("selected", card.dataset.provider === d.provider);
+      const isSelected = card.dataset.provider === d.provider;
+      card.classList.toggle("selected", isSelected);
+      card.setAttribute("aria-checked", isSelected ? "true" : "false");
     });
 
     $("secAgy").classList.toggle("hidden", d.provider !== "agy");
@@ -869,10 +1996,8 @@
     $("secDirect").classList.toggle("hidden", d.provider !== "gemini" && d.provider !== "openai_compat");
 
     if (d.provider === "agy") {
-      $("agyModelInput").value = d.model || "flash_lite";
-      const sel = $("agyModelSelect");
-      const hasOpt = Array.from(sel.options).some((o) => o.value === d.model);
-      sel.value = hasOpt ? d.model : "";
+      $("agyModelInput").value = d.model ?? "flash_lite";
+      updateAgyPickerSelection();
       $("agyModeSelect").value = d.agy_mode || "auto";
       $("agyBinInput").value = d.agy_bin || "";
       document.querySelectorAll("#agyPresets .chip").forEach((c) => {
@@ -909,6 +2034,387 @@
     $("workersInput").value = d.max_parallel_workers ?? 2;
   }
 
+  const TIER_ORDER = {
+    low: 0,
+    medium: 1,
+    high: 2,
+    xhigh: 3,
+    neon: 4,
+    carbon: 5,
+    argon: 6,
+  };
+
+  function detectModelCategory(id, family) {
+    const text = `${id} ${family}`.toLowerCase();
+    if (text.includes("claude")) return "claude";
+    if (text.includes("gemini") || text.includes("orchestrator")) return "gemini";
+    return "other";
+  }
+
+  function groupAgyModels(models) {
+    const map = new Map();
+    for (const m of models || []) {
+      const label = String(m.label || m.id || "");
+      const match = label.match(/^(.+?)\s*\(([^()]+)\)$/);
+      const family = match ? match[1].trim() : label.trim();
+      const variant = match ? match[2].trim() : "默认";
+      if (!map.has(family)) {
+        map.set(family, {
+          family,
+          category: detectModelCategory(m.id || "", family),
+          tagTitle: m.tag_title || "",
+          remainingFraction: typeof m.remaining_fraction === "number" ? m.remaining_fraction : null,
+          variants: [],
+        });
+      }
+      const grp = map.get(family);
+      grp.variants.push({
+        id: m.id,
+        label: m.label,
+        variant,
+        tagTitle: m.tag_title || "",
+        remainingFraction: typeof m.remaining_fraction === "number" ? m.remaining_fraction : null,
+      });
+    }
+    const groups = Array.from(map.values());
+    for (const grp of groups) {
+      grp.variants.sort((a, b) => {
+        const wa = Object.prototype.hasOwnProperty.call(TIER_ORDER, a.variant.toLowerCase())
+          ? TIER_ORDER[a.variant.toLowerCase()]
+          : 99;
+        const wb = Object.prototype.hasOwnProperty.call(TIER_ORDER, b.variant.toLowerCase())
+          ? TIER_ORDER[b.variant.toLowerCase()]
+          : 99;
+        return wa - wb;
+      });
+      const defVar = pickDefaultVariant(grp);
+      if (defVar) {
+        grp.tagTitle = defVar.tagTitle || grp.tagTitle;
+        grp.remainingFraction = defVar.remainingFraction;
+      }
+    }
+    return groups;
+  }
+
+  function pickDefaultVariant(group) {
+    if (!group || !group.variants.length) return null;
+    return (
+      group.variants.find((v) => v.variant.toLowerCase() === "low")
+      || group.variants.find((v) => v.variant.toLowerCase() === "medium")
+      || group.variants[0]
+    );
+  }
+
+  function renderQuotaMeterHtml(fraction) {
+    if (typeof fraction !== "number") return "";
+    const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+    const lowClass = pct < 50 ? "low" : "";
+    return `<span class="quota-bar"><span class="quota-fill ${lowClass}" style="width:${pct}%"></span></span><span>${pct}%</span>`;
+  }
+
+  function updatePickerToggleText() {
+    const countText = $("agyPickerCountText");
+    if (!countText) return;
+    const total = state.agyGrouped.length;
+    countText.textContent = state.pickerOpen
+      ? "收起列表"
+      : (total ? `切换 (${total} 组)` : "切换别名");
+  }
+
+  function selectAgyModel(modelId, { closePicker = false } = {}) {
+    if (!state.draft || !modelId) return;
+    state.draft.model = modelId;
+    markDirty();
+    syncDraftToForm();
+    if (closePicker && state.pickerOpen) {
+      openAgyPicker(false);
+    }
+  }
+
+  function openAgyPicker(open) {
+    state.pickerOpen = !!open;
+    const panel = $("agyPickerPanel");
+    const trig = $("agyPickerTrigger");
+    if (panel) panel.classList.toggle("hidden", !state.pickerOpen);
+    if (trig) trig.setAttribute("aria-expanded", state.pickerOpen ? "true" : "false");
+    updatePickerToggleText();
+    if (state.pickerOpen && $("agyModelSearch")) {
+      $("agyModelSearch").focus();
+    }
+    bridge.reportSize();
+  }
+
+  function resetAgyPickerUi() {
+    state.pickerQuery = "";
+    state.pickerCategory = "all";
+    const searchEl = $("agyModelSearch");
+    if (searchEl) searchEl.value = "";
+    const clearEl = $("agySearchClear");
+    if (clearEl) clearEl.classList.add("hidden");
+    openAgyPicker(false);
+  }
+
+  function syncFamilyCardHead(card, group, activeVar) {
+    if (!card || !group) return;
+    const tagSlot = card.querySelector(".family-tag-slot");
+    const quotaSlot = card.querySelector(".family-quota-slot");
+    const displayTag = activeVar ? (activeVar.tagTitle || "") : (group.tagTitle || "");
+    const displayFrac = activeVar ? activeVar.remainingFraction : group.remainingFraction;
+    if (tagSlot) {
+      if (displayTag) {
+        const tagCls = displayTag === "New" ? "tag-new" : "tag-warn";
+        tagSlot.innerHTML = `<span class="family-tag ${tagCls}">${escapeHtml(displayTag)}</span>`;
+      } else {
+        tagSlot.innerHTML = "";
+      }
+    }
+    if (quotaSlot) {
+      if (typeof displayFrac === "number") {
+        quotaSlot.innerHTML = `<span class="quota-meter">${renderQuotaMeterHtml(displayFrac)}</span>`;
+      } else {
+        quotaSlot.innerHTML = "";
+      }
+    }
+  }
+
+  function updateAgyPickerSelection() {
+    const curModel = state.draft ? String(state.draft.model ?? "").trim() : "";
+    const groups = state.agyGrouped || [];
+    const aliases = state.agyAliases || [];
+
+    let matchedFam = null;
+    let matchedVar = null;
+    if (curModel) {
+      for (const grp of groups) {
+        const found = grp.variants.find((v) => v.id === curModel);
+        if (found) {
+          matchedFam = grp;
+          matchedVar = found;
+          break;
+        }
+      }
+    }
+    const matchedAlias = (curModel && !matchedVar) ? aliases.find((a) => a.id === curModel) : null;
+
+    const famEl = $("agyPickedFamily");
+    const tierEl = $("agyPickedTier");
+    const idEl = $("agyPickedId");
+    const quotaEl = $("agyPickedQuota");
+
+    if (!curModel) {
+      famEl.textContent = "未填写模型 ID";
+      tierEl.textContent = "待填写";
+      idEl.textContent = "请从列表选择或手动输入";
+      quotaEl.innerHTML = "";
+      quotaEl.classList.add("hidden");
+    } else if (matchedFam && matchedVar) {
+      famEl.textContent = matchedFam.family;
+      tierEl.textContent = matchedVar.variant;
+      idEl.textContent = matchedVar.id;
+      if (typeof matchedVar.remainingFraction === "number") {
+        quotaEl.innerHTML = renderQuotaMeterHtml(matchedVar.remainingFraction);
+        quotaEl.classList.remove("hidden");
+      } else {
+        quotaEl.innerHTML = "";
+        quotaEl.classList.add("hidden");
+      }
+    } else if (matchedAlias) {
+      famEl.textContent = matchedAlias.id;
+      tierEl.textContent = matchedAlias.id === "flash_lite" ? "推荐别名" : "内置别名";
+      idEl.textContent = matchedAlias.label;
+      quotaEl.innerHTML = "";
+      quotaEl.classList.add("hidden");
+    } else {
+      famEl.textContent = curModel;
+      tierEl.textContent = "自定义 ID";
+      idEl.textContent = curModel;
+      quotaEl.innerHTML = "";
+      quotaEl.classList.add("hidden");
+    }
+
+    const listEl = $("agyPickerList");
+    if (listEl) {
+      listEl.querySelectorAll(".model-family-card").forEach((card) => {
+        if (card.dataset.aliasId) {
+          card.classList.toggle("selected", Boolean(curModel) && card.dataset.aliasId === curModel);
+        } else {
+          const pills = card.querySelectorAll(".tier-pill");
+          const hasSelectedTier = Boolean(curModel) && Array.from(pills).some((p) => p.dataset.model === curModel);
+          card.classList.toggle("selected", hasSelectedTier);
+          if (card.dataset.family) {
+            const grp = groups.find((g) => g.family === card.dataset.family);
+            if (grp) {
+              syncFamilyCardHead(card, grp, grp === matchedFam ? matchedVar : null);
+            }
+          }
+        }
+      });
+      listEl.querySelectorAll(".tier-pill").forEach((pill) => {
+        pill.classList.toggle("selected", Boolean(curModel) && pill.dataset.model === curModel);
+      });
+    }
+  }
+
+  function renderAgyPicker() {
+    const groups = state.agyGrouped || [];
+    const aliases = state.agyAliases || [];
+    const catBar = $("agyCategoryBar");
+    const listEl = $("agyPickerList");
+    if (!catBar || !listEl) return;
+
+    const cats = [
+      { id: "all", label: `全部 (${groups.length + aliases.length})` },
+      { id: "alias", label: `内置别名 (${aliases.length})` },
+    ];
+    const geminiCount = groups.filter((g) => g.category === "gemini").length;
+    const claudeCount = groups.filter((g) => g.category === "claude").length;
+    const otherCount = groups.filter((g) => g.category === "other").length;
+    if (geminiCount) cats.push({ id: "gemini", label: `Gemini (${geminiCount})` });
+    if (claudeCount) cats.push({ id: "claude", label: `Claude (${claudeCount})` });
+    if (otherCount) cats.push({ id: "other", label: `其他 (${otherCount})` });
+
+    if (!cats.some((c) => c.id === state.pickerCategory)) {
+      state.pickerCategory = "all";
+    }
+
+    catBar.innerHTML = "";
+    for (const c of cats) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `cat-pill${state.pickerCategory === c.id ? " active" : ""}`;
+      btn.textContent = c.label;
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.pickerCategory = c.id;
+        renderAgyPicker();
+      });
+      catBar.appendChild(btn);
+    }
+
+    const q = (state.pickerQuery || "").trim().toLowerCase();
+    const cat = state.pickerCategory;
+    $("agySearchClear").classList.toggle("hidden", !q);
+
+    listEl.innerHTML = "";
+
+    const matchedAliases = (cat === "all" || cat === "alias")
+      ? aliases.filter((a) => !q || `${a.id} ${a.label}`.toLowerCase().includes(q))
+      : [];
+
+    const matchedGroups = (cat === "alias")
+      ? []
+      : groups.filter((g) => {
+          if (cat !== "all" && g.category !== cat) return false;
+          if (!q) return true;
+          const haystack = [
+            g.family,
+            g.tagTitle,
+            ...g.variants.map((v) => `${v.id} ${v.label} ${v.variant}`),
+          ].join(" ").toLowerCase();
+          return haystack.includes(q);
+        });
+
+    if (matchedAliases.length) {
+      const lbl = document.createElement("div");
+      lbl.className = "picker-group-label";
+      lbl.textContent = "ConversationService 内置别名";
+      listEl.appendChild(lbl);
+
+      for (const a of matchedAliases) {
+        const card = document.createElement("div");
+        card.className = "model-family-card";
+        card.dataset.aliasId = a.id;
+        card.innerHTML = `
+          <div class="family-head">
+            <div class="family-left">
+              <span class="family-name">${escapeHtml(a.id)}</span>
+              ${a.id === "flash_lite" ? '<span class="family-tag tag-new">推荐 · 轻量</span>' : ""}
+            </div>
+            <button type="button" class="tier-pill" data-model="${escapeHtml(a.id)}">选用</button>
+          </div>
+          <div class="alias-hint">${escapeHtml(a.label)}</div>
+        `;
+        card.addEventListener("click", () => selectAgyModel(a.id, { closePicker: true }));
+        listEl.appendChild(card);
+      }
+    }
+
+    if (matchedGroups.length) {
+      const lbl = document.createElement("div");
+      lbl.className = "picker-group-label";
+      lbl.textContent = `本机 Antigravity 模型家族（${matchedGroups.length} 组 · 点击档位直选）`;
+      listEl.appendChild(lbl);
+
+      const curModel = state.draft ? String(state.draft.model ?? "").trim() : "";
+      for (const g of matchedGroups) {
+        const card = document.createElement("div");
+        card.className = "model-family-card";
+        card.dataset.family = g.family;
+        const activeVar = curModel ? g.variants.find((v) => v.id === curModel) : null;
+
+        card.innerHTML = `
+          <div class="family-head">
+            <div class="family-left">
+              <span class="family-name">${escapeHtml(g.family)}</span>
+              <span class="family-tag-slot" style="display:contents"></span>
+            </div>
+            <span class="family-quota-slot" style="display:contents"></span>
+          </div>
+          <div class="tier-pills"></div>
+        `;
+        syncFamilyCardHead(card, g, activeVar);
+
+        const pillsWrap = card.querySelector(".tier-pills");
+        for (const v of g.variants) {
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "tier-pill";
+          pill.dataset.model = v.id;
+          const pctTitle = typeof v.remainingFraction === "number"
+            ? ` · 配额 ${Math.round(v.remainingFraction * 100)}%`
+            : "";
+          pill.title = `${v.id}${pctTitle}`;
+          pill.textContent = v.variant;
+          pill.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            selectAgyModel(v.id, { closePicker: true });
+          });
+          pillsWrap.appendChild(pill);
+        }
+
+        card.addEventListener("click", () => {
+          const defVar = pickDefaultVariant(g);
+          if (defVar) selectAgyModel(defVar.id, { closePicker: true });
+        });
+        listEl.appendChild(card);
+      }
+    }
+
+    if (!matchedAliases.length && !matchedGroups.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      const rawQuery = (state.pickerQuery || "").trim();
+      if (rawQuery) {
+        const tip = document.createElement("div");
+        tip.textContent = `未找到匹配 “${rawQuery}” 的预设模型。`;
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "tier-pill";
+        useBtn.style.marginTop = "8px";
+        useBtn.textContent = `直接使用 “${rawQuery}” 作为模型 ID`;
+        useBtn.addEventListener("click", () => selectAgyModel(rawQuery, { closePicker: true }));
+        empty.appendChild(tip);
+        empty.appendChild(useBtn);
+      } else {
+        empty.textContent = "当前分类下暂无模型。";
+      }
+      listEl.appendChild(empty);
+    }
+
+    updatePickerToggleText();
+    updateAgyPickerSelection();
+  }
+
   function renderHeaderAndMeta() {
     const dash = state.dashboard;
     if (!dash) return;
@@ -916,8 +2422,8 @@
     const rpc = (dash.doctor && dash.doctor.rpc_server) || {};
     const rpcOk = rpc.status === "connected";
     const rpcBadge = $("rpcBadge");
-    rpcBadge.textContent = rpcOk ? `RPC 已连接 (${rpc.address})` : "LS RPC 未连接";
     rpcBadge.className = `badge ${rpcOk ? "ok" : "warn"}`;
+    rpcBadge.innerHTML = `<span class="status-dot"></span><span>${escapeHtml(rpcOk ? `RPC 已连接 (${rpc.address})` : "LS RPC 未连接")}</span>`;
 
     const agyInfo = dash.agy_models || {};
     const agyModels = agyInfo.models || [];
@@ -926,47 +2432,19 @@
       { id: "flash", label: "内置常规别名 (当前路由至默认高阶 Hydrogen)" },
       { id: "pro", label: "内置高阶别名 (当前路由至 Hydrogen XHigh)" },
     ];
+    state.agyAliases = agyAliases;
+    state.agyGrouped = groupAgyModels(agyModels);
+
     const matchedAgy = agyModels.find((m) => m.id === cfg.model);
     const activeLabel = matchedAgy ? `${cfg.model} (${matchedAgy.label})` : cfg.model;
     $("activeSummary").textContent =
       `${cfg.enabled ? "自动命名已开启" : "自动命名已暂停"} · 当前后端: ${cfg.provider} / ${activeLabel}`;
 
     $("agyScanInfo").textContent = agyModels.length
-      ? `已从本机 Antigravity 实时读取 ${agyModels.length} 个可用模型；另保留内置轻量别名 flash_lite（实测路由 gemini-3.5-flash-lite）。`
+      ? `已将本机 ${agyModels.length} 个模型按系列整理为 ${state.agyGrouped.length} 组；另保留内置轻量别名 flash_lite（实测路由 gemini-3.5-flash-lite）。`
       : "未连接 Language Server，暂无法拉取本机实时模型列表；可直接使用 flash_lite 或手动输入模型 ID。";
 
-    const sel = $("agyModelSelect");
-    sel.innerHTML = "";
-    const customOpt = document.createElement("option");
-    customOpt.value = "";
-    customOpt.textContent = "— 从下方真实列表选择或使用右侧输入框 —";
-    sel.appendChild(customOpt);
-
-    if (agyModels.length) {
-      const grpReal = document.createElement("optgroup");
-      grpReal.label = "本机 Antigravity 真实模型（来自 GetUserStatus）";
-      for (const m of agyModels) {
-        const opt = document.createElement("option");
-        opt.value = m.id;
-        const pct = typeof m.remaining_fraction === "number"
-          ? ` · 配额 ${Math.round(m.remaining_fraction * 100)}%`
-          : "";
-        const tag = m.tag_title ? ` · ${m.tag_title}` : "";
-        opt.textContent = `${m.label} [${m.id}]${pct}${tag}`;
-        grpReal.appendChild(opt);
-      }
-      sel.appendChild(grpReal);
-    }
-
-    const grpAlias = document.createElement("optgroup");
-    grpAlias.label = "ConversationService 内置别名";
-    for (const a of agyAliases) {
-      const opt = document.createElement("option");
-      opt.value = a.id;
-      opt.textContent = `${a.id} — ${a.label}`;
-      grpAlias.appendChild(opt);
-    }
-    sel.appendChild(grpAlias);
+    renderAgyPicker();
 
     const agyPresets = $("agyPresets");
     agyPresets.innerHTML = "";
@@ -983,12 +2461,7 @@
       btn.className = "chip";
       btn.dataset.model = item.id;
       btn.textContent = item.text;
-      btn.addEventListener("click", () => {
-        if (!state.draft) return;
-        state.draft.model = item.id;
-        markDirty();
-        syncDraftToForm();
-      });
+      btn.addEventListener("click", () => selectAgyModel(item.id));
       agyPresets.appendChild(btn);
     }
 
@@ -1016,6 +2489,7 @@
         ? `auto (${oc.small_model ? "跟随 " + oc.small_model : "自动"})`
         : m;
       btn.addEventListener("click", () => {
+        if (!state.draft) return;
         state.draft.model = m;
         markDirty();
         syncDraftToForm();
@@ -1042,31 +2516,34 @@
     $("doctorStats").innerHTML = stats.map(([k, v]) => `
       <div class="stat-box">
         <div class="stat-label">${escapeHtml(k)}</div>
-        <div class="stat-val" style="font-size:12.5px;">${escapeHtml(String(v))}</div>
+        <div class="stat-val">${escapeHtml(String(v))}</div>
       </div>
     `).join("");
 
     const keys = dash.env_keys || {};
     $("envKeysList").innerHTML = Object.entries(keys).map(([k, ok]) => `
-      <span class="badge ${ok ? "ok" : ""}">${escapeHtml(k)}: ${ok ? "已设置" : "未设置"}</span>
+      <span class="badge ${ok ? "ok" : ""}">
+        <span class="status-dot"></span>
+        <span>${escapeHtml(k)}: ${ok ? "已设置" : "未设置"}</span>
+      </span>
     `).join("");
 
     const usage = dash.usage || {};
     const byModel = usage.by_model || {};
     const entries = Object.entries(byModel);
     if (!entries.length) {
-      $("usageStats").innerHTML = `<div class="card-desc">暂无独立命名模型调用记录。</div>`;
+      $("usageStats").innerHTML = `<div class="empty-state">暂无独立命名模型调用记录。开启自动命名并完成对话后，这里将累计 Token 与调用次数。</div>`;
     } else {
       $("usageStats").innerHTML = entries.map(([k, v]) => `
         <div class="conv-row">
           <div class="conv-main">
             <div class="conv-title">${escapeHtml(k)}</div>
             <div class="conv-meta">
-              <span>总调用: ${v.attempts}</span>
-              <span>成功: ${v.completed}</span>
-              <span>输入 Token: ${v.input_tokens}</span>
-              <span>输出 Token: ${v.output_tokens}</span>
-              <span>总 Token: ${v.total_tokens}</span>
+              <span class="meta-pill">总调用 ${Number(v.attempts) || 0}</span>
+              <span class="meta-pill">成功 ${Number(v.completed) || 0}</span>
+              <span class="meta-pill">输入 ${Number(v.input_tokens) || 0}</span>
+              <span class="meta-pill">输出 ${Number(v.output_tokens) || 0}</span>
+              <span class="meta-pill">总 Token ${Number(v.total_tokens) || 0}</span>
             </div>
           </div>
         </div>
@@ -1084,6 +2561,7 @@
     state.dashboard = dash;
     state.draft = JSON.parse(JSON.stringify(dash.config));
     markDirty(false);
+    resetAgyPickerUi();
     renderHeaderAndMeta();
     syncDraftToForm();
     if (dash.initial_section && ["model", "usage"].includes(dash.initial_section)) {
@@ -1151,6 +2629,11 @@
       btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
     });
 
+    $("themeToggleBtn").addEventListener("click", () => {
+      state.manualTheme = true;
+      applyTheme(resolveEffectiveTheme() === "dark" ? "light" : "dark");
+    });
+
     $("refreshBtn").addEventListener("click", () => refreshDashboard());
 
     $("enabledToggle").addEventListener("click", () => {
@@ -1170,6 +2653,8 @@
           state.draft.base_url = null;
           state.draft.api_key_env = null;
           state.draft.opencode_wire_api = "auto";
+          resetAgyPickerUi();
+          renderAgyPicker();
           showBanner("testResultBox", "");
           markDirty();
           syncDraftToForm();
@@ -1177,13 +2662,36 @@
       });
     });
 
-    $("agyModelSelect").addEventListener("change", () => {
-      if (!state.draft) return;
-      const picked = $("agyModelSelect").value;
-      if (picked) {
-        state.draft.model = picked;
-        markDirty();
-        syncDraftToForm();
+    $("agyPickerTrigger").addEventListener("click", () => {
+      openAgyPicker(!state.pickerOpen);
+    });
+
+    $("agyModelSearch").addEventListener("input", () => {
+      state.pickerQuery = $("agyModelSearch").value;
+      renderAgyPicker();
+    });
+
+    $("agySearchClear").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      state.pickerQuery = "";
+      $("agyModelSearch").value = "";
+      renderAgyPicker();
+      $("agyModelSearch").focus();
+    });
+
+    document.addEventListener("keydown", (ev) => {
+      if (state.pickerOpen && ev.key === "Escape") {
+        openAgyPicker(false);
+        if ($("agyPickerTrigger")) $("agyPickerTrigger").focus();
+      }
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (!state.pickerOpen) return;
+      const pickerRoot = $("agyModelSelect");
+      const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+      if (pickerRoot && !path.includes(pickerRoot) && !pickerRoot.contains(ev.target)) {
+        openAgyPicker(false);
       }
     });
 
@@ -1210,8 +2718,7 @@
         markDirty();
         if (id === "agyModelInput") {
           const val = $("agyModelInput").value.trim();
-          const sel = $("agyModelSelect");
-          sel.value = Array.from(sel.options).some((o) => o.value === val) ? val : "";
+          updateAgyPickerSelection();
           document.querySelectorAll("#agyPresets .chip").forEach((c) => {
             c.classList.toggle("selected", c.dataset.model === val);
           });
@@ -1224,9 +2731,11 @@
           );
         }
       };
-      $(id).addEventListener("input", handler);
-      if ($(id).tagName === "SELECT") {
-        $(id).addEventListener("change", handler);
+      const el = $(id);
+      if (el.tagName === "SELECT") {
+        el.addEventListener("change", handler);
+      } else {
+        el.addEventListener("input", handler);
       }
     });
 
@@ -1238,6 +2747,7 @@
         return;
       }
       $("saveBtn").disabled = true;
+      showBanner("testResultBox", "正在保存配置并刷新状态…", "info", true);
       try {
         const res = await bridge.callServerTool("app_save_config", { patch: state.draft });
         if (res.structuredContent) {
@@ -1253,6 +2763,7 @@
 
     $("resetBtn").addEventListener("click", async () => {
       $("resetBtn").disabled = true;
+      showBanner("testResultBox", "正在恢复默认配置…", "info", true);
       try {
         const res = await bridge.callServerTool("app_save_config", { reset_defaults: true });
         if (res.structuredContent) {
@@ -1275,7 +2786,12 @@
       }
       $("checkDraftBtn").disabled = true;
       $("testSampleBtn").disabled = true;
-      showBanner("testResultBox", runSample ? "正在发送样本对话到选定模型进行实机命名测试…" : "正在校验当前配置与凭证…", "info");
+      showBanner(
+        "testResultBox",
+        runSample ? "正在发送样本对话到选定模型进行实机命名测试…" : "正在校验当前配置与凭证…",
+        "info",
+        true
+      );
       try {
         const res = await bridge.callServerTool("app_test_model", {
           draft_config: state.draft,
@@ -1325,6 +2841,18 @@
   }
 
   bindEvents();
+  applyTheme(resolveEffectiveTheme());
+  if (window.matchMedia) {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSystemTheme = (ev) => {
+      if (!state.manualTheme && !state.hostTheme) {
+        applyTheme(ev.matches ? "dark" : "light");
+      }
+    };
+    if (mq.addEventListener) {
+      mq.addEventListener("change", onSystemTheme);
+    }
+  }
 
   (async () => {
     try {
