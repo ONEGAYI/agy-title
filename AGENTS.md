@@ -9,11 +9,13 @@ agy-title/
 ├── AGENTS.md                   # 本文件：项目规范与文件树（单一事实源）
 ├── CLAUDE.md                   # 通过 @AGENTS.md 导入主文件
 ├── LICENSE                     # MIT 许可证
-├── README.md                   # 使用说明、三类模型后端与架构说明
+├── README.md                   # 使用说明、设置面板、三类模型后端与架构说明
 ├── plugin.json                 # Antigravity 插件清单
 ├── hooks.json                  # Stop 生命周期 Hook 配置
+├── mcp_config.json             # 原生设置面板 MCP Server 启动配置
 ├── assets/
-│   └── logo.svg                # 插件图标
+│   ├── logo.svg                # 插件图标
+│   └── settings.html           # MCP App 设置面板（单文件内联 HTML UI）
 ├── docs/
 │   └── 使用与边界.md           # 数据目录、状态机与边界说明
 ├── prompts/
@@ -22,13 +24,15 @@ agy-title/
 │   ├── agy_adapter.py          # Antigravity Language Server RPC 发现/读写与 Transcript 解析
 │   ├── agy_title.py            # CLI、Stop Hook 入口、后台 Worker 与状态机
 │   ├── file_lock.py            # 跨平台非阻塞文件锁
-│   ├── model_client.py         # 三类模型客户端（AGY 内置 / OpenCode / 直连 API）
+│   ├── mcp_server.py           # 纯标准库 stdio MCP Server（提供设置面板与控制工具）
+│   ├── model_client.py         # 三类模型客户端与本机环境探测
 │   └── usage_ledger.py         # 按日用量与处理结果账本
 ├── skills/
 │   └── agy-title/
 │       └── SKILL.md            # agy-title 控制技能说明
 └── tests/
     ├── test_agy_adapter.py     # 适配器、LS 发现、RPC 改名与 Transcript 测试
+    ├── test_mcp_server.py      # MCP App stdio 服务、设置面板工具与 HTML CSP 测试
     ├── test_model_client.py    # 三类模型后端与用量账本测试
     └── test_title.py           # 命名校验、竞态重算、防递归与锁定逻辑测试
 ```

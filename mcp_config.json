@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "settings": {
+      "command": "py",
+      "args": [
+        "-3",
+        "-X",
+        "utf8",
+        "${PLUGIN_ROOT}/scripts/mcp_server.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

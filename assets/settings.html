@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AGY Title 设置面板</title>
+<style>
+  :root {
+    --color-background-primary: #ffffff;
+    --color-background-secondary: #f6f8fb;
+    --color-background-tertiary: #edf1f7;
+    --color-background-info: #eff6ff;
+    --color-background-success: #ecfdf5;
+    --color-background-warning: #fffbeb;
+    --color-background-danger: #fef2f2;
+    --color-text-primary: #181c24;
+    --color-text-secondary: #525c6e;
+    --color-text-tertiary: #7f899b;
+    --color-text-info: #1d4ed8;
+    --color-text-success: #047857;
+    --color-text-warning: #b45309;
+    --color-text-danger: #b91c1c;
+    --color-border-primary: #dce2ec;
+    --color-border-secondary: #e7ebf2;
+    --color-ring-primary: #2563eb;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05);
+  }
+  :root[data-theme="dark"] {
+    --color-background-primary: #12151c;
+    --color-background-secondary: #191e28;
+    --color-background-tertiary: #222938;
+    --color-background-info: rgba(59, 130, 246, 0.14);
+    --color-background-success: rgba(16, 185, 129, 0.14);
+    --color-background-warning: rgba(245, 158, 11, 0.14);
+    --color-background-danger: rgba(239, 68, 68, 0.14);
+    --color-text-primary: #eef2f8;
+    --color-text-secondary: #a4b0c5;
+    --color-text-tertiary: #79869d;
+    --color-text-info: #93c5fd;
+    --color-text-success: #6ee7b7;
+    --color-text-warning: #fcd34d;
+    --color-text-danger: #fca5a5;
+    --color-border-primary: #2d3648;
+    --color-border-secondary: #242c3c;
+    --color-ring-primary: #60a5fa;
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.28);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --color-background-primary: #12151c;
+      --color-background-secondary: #191e28;
+      --color-background-tertiary: #222938;
+      --color-background-info: rgba(59, 130, 246, 0.14);
+      --color-background-success: rgba(16, 185, 129, 0.14);
+      --color-background-warning: rgba(245, 158, 11, 0.14);
+      --color-background-danger: rgba(239, 68, 68, 0.14);
+      --color-text-primary: #eef2f8;
+      --color-text-secondary: #a4b0c5;
+      --color-text-tertiary: #79869d;
+      --color-text-info: #93c5fd;
+      --color-text-success: #6ee7b7;
+      --color-text-warning: #fcd34d;
+      --color-text-danger: #fca5a5;
+      --color-border-primary: #2d3648;
+      --color-border-secondary: #242c3c;
+      --color-ring-primary: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .shell {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    background: var(--color-background-secondary);
+    border: 1px solid var(--color-border-primary);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand-sub {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-tertiary);
+    color: var(--color-text-secondary);
+  }
+  .badge.ok {
+    background: var(--color-background-success);
+    color: var(--color-text-success);
+    border-color: transparent;
+  }
+  .badge.warn {
+    background: var(--color-background-warning);
+    color: var(--color-text-warning);
+    border-color: transparent;
+  }
+  .badge.err {
+    background: var(--color-background-danger);
+    color: var(--color-text-danger);
+    border-color: transparent;
+  }
+  .badge.info {
+    background: var(--color-background-info);
+    color: var(--color-text-info);
+    border-color: transparent;
+  }
+  .tabs {
+    display: flex;
+    gap: 6px;
+    border-bottom: 1px solid var(--color-border-primary);
+    padding-bottom: 6px;
+  }
+  .tab-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--color-text-secondary);
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .tab-btn:hover {
+    background: var(--color-background-secondary);
+    color: var(--color-text-primary);
+  }
+  .tab-btn.active {
+    background: var(--color-background-info);
+    color: var(--color-text-info);
+    border-color: var(--color-border-primary);
+  }
+  .panel { display: none; flex-direction: column; gap: 14px; }
+  .panel.active { display: flex; }
+  .card {
+    background: var(--color-background-secondary);
+    border: 1px solid var(--color-border-primary);
+    border-radius: var(--radius-md);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .card-title {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .card-desc {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+  .seg-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px;
+  }
+  .seg-card {
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1.5px solid var(--color-border-primary);
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .seg-card:hover {
+    border-color: var(--color-ring-primary);
+  }
+  .seg-card.selected {
+    border-color: var(--color-ring-primary);
+    background: var(--color-background-info);
+  }
+  .seg-name { font-weight: 600; font-size: 13px; }
+  .seg-hint { font-size: 11.5px; color: var(--color-text-secondary); }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip:hover { border-color: var(--color-ring-primary); }
+  .chip.selected {
+    background: var(--color-ring-primary);
+    color: #fff;
+    border-color: var(--color-ring-primary);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px 12px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .field label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  input[type="text"], input[type="number"], select {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+  }
+  input:focus, select:focus {
+    border-color: var(--color-ring-primary);
+  }
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .toggle {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    border-radius: 999px;
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-tertiary);
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--color-text-secondary);
+    transition: transform 0.16s ease, background 0.16s ease;
+  }
+  .toggle.on {
+    background: var(--color-ring-primary);
+    border-color: var(--color-ring-primary);
+  }
+  .toggle.on::after {
+    transform: translateX(18px);
+    background: #fff;
+  }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  button.btn {
+    padding: 7px 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.btn:hover:not(:disabled) {
+    border-color: var(--color-ring-primary);
+  }
+  button.btn.primary {
+    background: var(--color-ring-primary);
+    border-color: var(--color-ring-primary);
+    color: #fff;
+  }
+  button.btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .banner {
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-tertiary);
+  }
+  .banner.ok { background: var(--color-background-success); color: var(--color-text-success); border-color: transparent; }
+  .banner.warn { background: var(--color-background-warning); color: var(--color-text-warning); border-color: transparent; }
+  .banner.err { background: var(--color-background-danger); color: var(--color-text-danger); border-color: transparent; }
+  .banner.info { background: var(--color-background-info); color: var(--color-text-info); border-color: transparent; }
+  .conv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .conv-row {
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border-primary);
+    background: var(--color-background-primary);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .conv-main {
+    min-width: 180px;
+    flex: 1 1 260px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .conv-title {
+    font-weight: 600;
+    font-size: 13px;
+    word-break: break-word;
+  }
+  .conv-meta {
+    font-size: 11.5px;
+    color: var(--color-text-tertiary);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+  .stat-box {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-secondary);
+    background: var(--color-background-primary);
+  }
+  .stat-label { font-size: 11.5px; color: var(--color-text-secondary); }
+  .stat-val { font-size: 15px; font-weight: 600; margin-top: 2px; word-break: break-word; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+  details summary {
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="header">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+        <rect x="14" y="20" width="100" height="88" rx="18" fill="#1F2937" stroke="#60A5FA" stroke-width="5"/>
+        <rect x="26" y="34" width="18" height="18" rx="5" fill="#34D399"/>
+        <path d="M54 43H100" stroke="#F9FAFB" stroke-width="7" stroke-linecap="round"/>
+        <path d="M28 66H94" stroke="#93C5FD" stroke-width="6" stroke-linecap="round"/>
+        <path d="M28 84H74" stroke="#60A5FA" stroke-width="6" stroke-linecap="round"/>
+        <path d="M96 73L100 81L108 85L100 89L96 97L92 89L84 85L92 81L96 73Z" fill="#FBBF24"/>
+      </svg>
+      <div>
+        <div class="brand-title">
+          <span>AGY Title 设置</span>
+          <span id="rpcBadge" class="badge">检查中</span>
+          <span id="dirtyBadge" class="badge warn hidden">未保存修改</span>
+        </div>
+        <div id="activeSummary" class="brand-sub">正在加载配置与本机环境…</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="refreshBtn" class="btn" type="button">刷新状态</button>
+    </div>
+  </div>
+
+  <div id="globalAlert" class="banner hidden"></div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="model" role="tab" type="button">模型设置</button>
+    <button class="tab-btn" data-tab="conversations" role="tab" type="button">会话管理</button>
+    <button class="tab-btn" data-tab="usage" role="tab" type="button">状态与用量</button>
+  </div>
+
+  <!-- Tab 1: 模型设置 -->
+  <section id="tab-model" class="panel active">
+    <div class="card">
+      <div class="switch-row">
+        <div>
+          <div class="card-title">自动维护会话标题</div>
+          <div class="card-desc">每轮对话结束后，通过后台 Worker 读取最近轮次并以「类别 emoji + 对象｜目标」实时更新标题。</div>
+        </div>
+        <button id="enabledToggle" class="toggle on" type="button" aria-label="切换自动命名"></button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">1. 选择命名模型后端（Provider）</div>
+          <div class="card-desc">支持 Antigravity 内置轻量模型、OpenCode 请求体直连，或标准直连 API。</div>
+        </div>
+      </div>
+
+      <div class="seg-grid" id="providerGrid">
+        <button class="seg-card" type="button" data-provider="agy">
+          <span class="seg-name">AGY 内置模型（默认）</span>
+          <span class="seg-hint">零外部 Key，调用后自动清理临时会话</span>
+        </button>
+        <button class="seg-card" type="button" data-provider="opencode">
+          <span class="seg-name">OpenCode 请求体直连</span>
+          <span class="seg-hint">自动读取 opencode.json 与 small_model</span>
+        </button>
+        <button class="seg-card" type="button" data-provider="gemini">
+          <span class="seg-name">Gemini 原生 API</span>
+          <span class="seg-hint">直连 Google Gemini generateContent</span>
+        </button>
+        <button class="seg-card" type="button" data-provider="openai_compat">
+          <span class="seg-name">OpenAI 兼容 API</span>
+          <span class="seg-hint">直连 OpenAI / DeepSeek / 中转站 / Ollama</span>
+        </button>
+      </div>
+
+      <!-- AGY 内置配置区 -->
+      <div id="secAgy" class="card" style="background: var(--color-background-primary);">
+        <div class="card-title">AGY 内置模型预设</div>
+        <div class="chip-row" id="agyPresets">
+          <button class="chip" type="button" data-model="flash_lite">flash_lite（推荐·最快）</button>
+          <button class="chip" type="button" data-model="flash">flash</button>
+          <button class="chip" type="button" data-model="pro">pro</button>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="agyModelInput">模型标识</label>
+            <input id="agyModelInput" type="text" placeholder="flash_lite" />
+          </div>
+          <div class="field">
+            <label for="agyModeSelect">调用模式 (agy_mode)</label>
+            <select id="agyModeSelect">
+              <option value="auto">auto（优先 RPC，自动回退）</option>
+              <option value="rpc">rpc（仅 Language Server 临时会话）</option>
+              <option value="cli">cli（强制使用 agy CLI）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="agyBinInput">agy CLI 可执行路径（可选）</label>
+            <input id="agyBinInput" type="text" placeholder="留空自动搜索 PATH 中的 agy" />
+          </div>
+        </div>
+      </div>
+
+      <!-- OpenCode 直连配置区 -->
+      <div id="secOpencode" class="card hidden" style="background: var(--color-background-primary);">
+        <div class="card-head">
+          <div>
+            <div class="card-title">OpenCode 模型与协议</div>
+            <div id="opencodeScanInfo" class="card-desc">正在探测 ~/.config/opencode/opencode.json(c)…</div>
+          </div>
+        </div>
+        <div class="chip-row" id="opencodePresets"></div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="ocModelInput">模型（auto 或 provider/model）</label>
+            <input id="ocModelInput" type="text" placeholder="auto 或 deepseek/deepseek-v4-flash" />
+          </div>
+          <div class="field">
+            <label for="ocWireSelect">协议请求体 (opencode_wire_api)</label>
+            <select id="ocWireSelect">
+              <option value="auto">auto（按服务商 npm/默认自动匹配）</option>
+              <option value="chat_completions">chat_completions (@ai-sdk/openai-compatible)</option>
+              <option value="responses">responses (@ai-sdk/openai)</option>
+              <option value="anthropic">anthropic (@ai-sdk/anthropic)</option>
+              <option value="google">google (@ai-sdk/google)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ocBaseUrlInput">覆写 Base URL（可选）</label>
+            <input id="ocBaseUrlInput" type="text" placeholder="留空自动读取 opencode.json" />
+          </div>
+          <div class="field">
+            <label for="ocKeyEnvInput">
+              <span>覆写 API Key 环境变量名（可选）</span>
+              <span id="ocKeyStatus" class="mono"></span>
+            </label>
+            <input id="ocKeyEnvInput" type="text" placeholder="如 DEEPSEEK_API_KEY" />
+          </div>
+          <div class="field">
+            <label for="ocVersionInput">User-Agent 版本 (opencode_version)</label>
+            <input id="ocVersionInput" type="text" placeholder="默认 1.18.18" />
+          </div>
+          <div class="field">
+            <label for="ocConfigPathInput">自定义 opencode.json(c) 路径（可选）</label>
+            <input id="ocConfigPathInput" type="text" placeholder="留空自动探测 XDG / ~/.config/opencode" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Gemini / OpenAI 兼容直连区 -->
+      <div id="secDirect" class="card hidden" style="background: var(--color-background-primary);">
+        <div class="card-title">直连标准 API 与常用预设</div>
+        <div class="chip-row" id="directPresets">
+          <button class="chip" type="button" data-provider="gemini" data-model="gemini-2.5-flash-lite" data-base="" data-env="GEMINI_API_KEY">Gemini 2.5 Flash-Lite</button>
+          <button class="chip" type="button" data-provider="openai_compat" data-model="gpt-4o-mini" data-base="https://api.openai.com/v1" data-env="OPENAI_API_KEY">OpenAI gpt-4o-mini</button>
+          <button class="chip" type="button" data-provider="openai_compat" data-model="deepseek-chat" data-base="https://api.deepseek.com" data-env="DEEPSEEK_API_KEY">DeepSeek Chat</button>
+          <button class="chip" type="button" data-provider="openai_compat" data-model="Qwen/Qwen2.5-7B-Instruct" data-base="https://api.siliconflow.cn/v1" data-env="SILICONFLOW_API_KEY">硅基流动 Qwen</button>
+          <button class="chip" type="button" data-provider="openai_compat" data-model="google/gemini-2.5-flash-lite" data-base="https://openrouter.ai/api/v1" data-env="OPENROUTER_API_KEY">OpenRouter</button>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="directModelInput">模型名称 (model)</label>
+            <input id="directModelInput" type="text" placeholder="gemini-2.5-flash-lite 或 gpt-4o-mini" />
+          </div>
+          <div class="field">
+            <label for="directBaseUrlInput">API Base URL（可选，Gemini 留空走官方）</label>
+            <input id="directBaseUrlInput" type="text" placeholder="https://api.openai.com/v1" />
+          </div>
+          <div class="field">
+            <label for="directKeyEnvInput">
+              <span>API Key 环境变量名（不存明文密钥）</span>
+              <span id="directKeyStatus" class="mono"></span>
+            </label>
+            <input id="directKeyEnvInput" type="text" placeholder="如 GEMINI_API_KEY / OPENAI_API_KEY" />
+          </div>
+        </div>
+      </div>
+
+      <details>
+        <summary>高级运行参数（轮次预算、思考深度、超时与并发限制）</summary>
+        <div class="form-grid" style="margin-top: 10px;">
+          <div class="field">
+            <label for="effortSelect">推理强度 (reasoning_effort)</label>
+            <select id="effortSelect">
+              <option value="none">默认（不显式传参）</option>
+              <option value="minimal">minimal</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="max">max</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="turnsInput">上下文轮次 (recent_turns: 3～5)</label>
+            <input id="turnsInput" type="number" min="3" max="5" step="1" />
+          </div>
+          <div class="field">
+            <label for="charsInput">字符预算 (max_context_chars: 3000～20000)</label>
+            <input id="charsInput" type="number" min="3000" max="20000" step="500" />
+          </div>
+          <div class="field">
+            <label for="timeoutInput">超时秒数 (10～110)</label>
+            <input id="timeoutInput" type="number" min="10" max="110" step="5" />
+          </div>
+          <div class="field">
+            <label for="workersInput">最大并发 Worker (1～8)</label>
+            <input id="workersInput" type="number" min="1" max="8" step="1" />
+          </div>
+        </div>
+      </details>
+
+      <div class="btn-row">
+        <button id="saveBtn" class="btn primary" type="button">保存配置</button>
+        <button id="checkDraftBtn" class="btn" type="button">仅校验凭证与端点</button>
+        <button id="testSampleBtn" class="btn" type="button">试跑一次命名测试</button>
+        <button id="resetBtn" class="btn" type="button">恢复默认配置</button>
+      </div>
+      <div id="testResultBox" class="banner hidden"></div>
+    </div>
+  </section>
+
+  <!-- Tab 2: 会话管理 -->
+  <section id="tab-conversations" class="panel">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">会话标题与锁定管理</div>
+          <div class="card-desc">直接对当前或历史会话执行预览、立即重命名或固定标题（手动改名会自动锁定）。</div>
+        </div>
+        <button id="reloadConvsBtn" class="btn" type="button">刷新会话</button>
+      </div>
+      <input id="convFilterInput" type="text" placeholder="按标题或会话 ID 过滤…" />
+      <div id="convActionResult" class="banner hidden"></div>
+      <div id="convList" class="conv-list"></div>
+    </div>
+  </section>
+
+  <!-- Tab 3: 状态与用量 -->
+  <section id="tab-usage" class="panel">
+    <div class="card">
+      <div class="card-title">插件环境诊断 (Doctor)</div>
+      <div id="doctorStats" class="stats-grid"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">环境变量检测（仅显示是否存在）</div>
+      <div id="envKeysList" class="chip-row"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">独立命名模型用量账本</div>
+      <div id="usageStats" class="conv-list"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  class McpAppBridge {
+    constructor() {
+      this._nextId = 1;
+      this._pending = new Map();
+      this._initialized = false;
+      this.ontoolresult = null;
+      this.onhostcontextchanged = null;
+      this._onMessage = this._onMessage.bind(this);
+      window.addEventListener("message", this._onMessage);
+    }
+
+    _send(msg) {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(msg, "*");
+      }
+    }
+
+    _onMessage(event) {
+      if (window.parent && window.parent !== window && event.source !== window.parent) {
+        return;
+      }
+      const msg = event.data;
+      if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+
+      if (Object.prototype.hasOwnProperty.call(msg, "id") && !msg.method) {
+        const waiter = this._pending.get(msg.id);
+        if (!waiter) return;
+        this._pending.delete(msg.id);
+        clearTimeout(waiter.timer);
+        if (msg.error) {
+          waiter.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        } else {
+          waiter.resolve(msg.result);
+        }
+        return;
+      }
+
+      if (msg.method === "ui/notifications/host-context-changed" && this.onhostcontextchanged) {
+        this.onhostcontextchanged(msg.params || {});
+      } else if (msg.method === "ui/notifications/tool-result" && this.ontoolresult) {
+        this.ontoolresult(msg.params || {});
+      } else if (Object.prototype.hasOwnProperty.call(msg, "id") && msg.method) {
+        this._send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      }
+    }
+
+    request(method, params, timeoutMs = 45000) {
+      if (!window.parent || window.parent === window) {
+        return Promise.reject(new Error("当前处于非 MCP 宿主独立预览模式"));
+      }
+      const id = this._nextId++;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this._pending.delete(id);
+          reject(new Error(`请求超时: ${method}`));
+        }, timeoutMs);
+        this._pending.set(id, { resolve, reject, timer });
+        this._send({ jsonrpc: "2.0", id, method, params: params || {} });
+      });
+    }
+
+    notify(method, params) {
+      this._send({ jsonrpc: "2.0", method, params: params || {} });
+    }
+
+    async connect() {
+      const res = await this.request("ui/initialize", {
+        appInfo: { name: "agy-title-settings", version: "0.3.0" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26",
+      }, 10000);
+      this._initialized = true;
+      this.notify("ui/notifications/initialized", {});
+      return res || {};
+    }
+
+    async callServerTool(name, args) {
+      const res = await this.request("tools/call", {
+        name,
+        arguments: args || {},
+      }, 65000);
+      if (res && res.isError) {
+        const errText = (res.structuredContent && res.structuredContent.error)
+          || (Array.isArray(res.content) && res.content[0] && res.content[0].text)
+          || "工具执行失败";
+        throw new Error(String(errText));
+      }
+      return res || {};
+    }
+
+    reportSize() {
+      const h = Math.max(240, document.documentElement.scrollHeight);
+      this.notify("ui/notifications/size-changed", { height: h });
+    }
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "dark" || ctx.theme === "light") {
+      document.documentElement.setAttribute("data-theme", ctx.theme);
+      document.documentElement.style.colorScheme = ctx.theme;
+    }
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) {
+        if (typeof v === "string" && k.startsWith("--")) {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+  }
+
+  const state = {
+    dashboard: null,
+    draft: null,
+    dirty: false,
+    activeTab: "model",
+    conversations: [],
+    receivedToolResult: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showGlobalAlert(msg, kind = "info") {
+    const el = $("globalAlert");
+    if (!msg) {
+      el.className = "banner hidden";
+      el.textContent = "";
+      return;
+    }
+    el.className = `banner ${kind}`;
+    el.textContent = msg;
+  }
+
+  function showTestResult(msg, kind = "info") {
+    const el = $("testResultBox");
+    if (!msg) {
+      el.className = "banner hidden";
+      el.textContent = "";
+      return;
+    }
+    el.className = `banner ${kind}`;
+    el.textContent = msg;
+  }
+
+  function setActiveTab(tab) {
+    state.activeTab = tab;
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === tab);
+    });
+    document.querySelectorAll(".panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === `tab-${tab}`);
+    });
+    bridge.reportSize();
+  }
+
+  function defaultModelFor(provider) {
+    return {
+      agy: "flash_lite",
+      opencode: "auto",
+      gemini: "gemini-2.5-flash-lite",
+      openai_compat: "gpt-4o-mini",
+    }[provider] || "flash_lite";
+  }
+
+  function markDirty(isDirty = true) {
+    state.dirty = isDirty;
+    $("dirtyBadge").classList.toggle("hidden", !isDirty);
+    $("saveBtn").textContent = isDirty ? "保存配置 *" : "保存配置";
+  }
+
+  function updateEnvStatusLabel(elId, envName) {
+    const el = $(elId);
+    const keys = (state.dashboard && state.dashboard.env_keys) || {};
+    const name = String(envName || "").trim();
+    if (!name) {
+      el.textContent = "";
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(keys, name)) {
+      el.textContent = keys[name] ? "✓ 已检测到" : "✕ 未检测到";
+      el.style.color = keys[name] ? "var(--color-text-success)" : "var(--color-text-warning)";
+    } else {
+      el.textContent = "待校验";
+      el.style.color = "var(--color-text-tertiary)";
+    }
+  }
+
+  function syncDraftToForm() {
+    const d = state.draft;
+    if (!d) return;
+
+    $("enabledToggle").classList.toggle("on", !!d.enabled);
+    document.querySelectorAll("#providerGrid .seg-card").forEach((card) => {
+      card.classList.toggle("selected", card.dataset.provider === d.provider);
+    });
+
+    $("secAgy").classList.toggle("hidden", d.provider !== "agy");
+    $("secOpencode").classList.toggle("hidden", d.provider !== "opencode");
+    $("secDirect").classList.toggle("hidden", d.provider !== "gemini" && d.provider !== "openai_compat");
+
+    if (d.provider === "agy") {
+      $("agyModelInput").value = d.model || "flash_lite";
+      $("agyModeSelect").value = d.agy_mode || "auto";
+      $("agyBinInput").value = d.agy_bin || "";
+      document.querySelectorAll("#agyPresets .chip").forEach((c) => {
+        c.classList.toggle("selected", c.dataset.model === d.model);
+      });
+    } else if (d.provider === "opencode") {
+      $("ocModelInput").value = d.model || "auto";
+      $("ocWireSelect").value = d.opencode_wire_api || "auto";
+      $("ocBaseUrlInput").value = d.base_url || "";
+      $("ocKeyEnvInput").value = d.api_key_env || "";
+      $("ocVersionInput").value = d.opencode_version || "";
+      $("ocConfigPathInput").value = d.opencode_config_path || "";
+      updateEnvStatusLabel("ocKeyStatus", d.api_key_env);
+      document.querySelectorAll("#opencodePresets .chip").forEach((c) => {
+        c.classList.toggle("selected", c.dataset.model === d.model);
+      });
+    } else {
+      $("directModelInput").value = d.model || "";
+      $("directBaseUrlInput").value = d.base_url || "";
+      $("directKeyEnvInput").value = d.api_key_env || "";
+      updateEnvStatusLabel("directKeyStatus", d.api_key_env || (d.provider === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY"));
+      document.querySelectorAll("#directPresets .chip").forEach((c) => {
+        c.classList.toggle("selected", c.dataset.provider === d.provider && c.dataset.model === d.model);
+      });
+    }
+
+    $("effortSelect").value = d.reasoning_effort || "none";
+    $("turnsInput").value = d.recent_turns ?? 5;
+    $("charsInput").value = d.max_context_chars ?? 14000;
+    $("timeoutInput").value = d.model_timeout_seconds ?? 30;
+    $("workersInput").value = d.max_parallel_workers ?? 2;
+  }
+
+  function renderHeaderAndMeta() {
+    const dash = state.dashboard;
+    if (!dash) return;
+    const cfg = dash.config;
+    const rpc = (dash.doctor && dash.doctor.rpc_server) || {};
+    const rpcOk = rpc.status === "connected";
+    const rpcBadge = $("rpcBadge");
+    rpcBadge.textContent = rpcOk ? `RPC 已连接 (${rpc.address})` : "LS RPC 未连接";
+    rpcBadge.className = `badge ${rpcOk ? "ok" : "warn"}`;
+
+    $("activeSummary").textContent =
+      `${cfg.enabled ? "自动命名已开启" : "自动命名已暂停"} · 当前后端: ${cfg.provider} / ${cfg.model}`;
+
+    const oc = dash.opencode_env || {};
+    const infoEl = $("opencodeScanInfo");
+    const files = oc.config_files || [];
+    if (files.length) {
+      infoEl.textContent = `已读取 ${files.join(", ")} · small_model = ${oc.small_model || "未设置"}`;
+    } else {
+      infoEl.textContent = "未检测到 ~/.config/opencode/opencode.json(c)，可手动填写模型与 Base URL。";
+    }
+
+    const ocPresets = $("opencodePresets");
+    ocPresets.innerHTML = "";
+    const models = ["auto", ...(oc.suggested_models || [])];
+    const seen = new Set();
+    for (const m of models) {
+      if (!m || seen.has(m)) continue;
+      seen.add(m);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.dataset.model = m;
+      btn.textContent = m === "auto"
+        ? `auto (${oc.small_model ? "跟随 " + oc.small_model : "自动"})`
+        : m;
+      btn.addEventListener("click", () => {
+        state.draft.model = m;
+        markDirty();
+        syncDraftToForm();
+      });
+      ocPresets.appendChild(btn);
+    }
+
+    renderDoctorAndUsage();
+    renderConversations();
+  }
+
+  function renderDoctorAndUsage() {
+    const dash = state.dashboard;
+    if (!dash) return;
+    const doc = dash.doctor || {};
+    const backend = doc.model_backend || {};
+    const rpc = doc.rpc_server || {};
+    const stats = [
+      ["Python 版本", doc.python || "-"],
+      ["LS RPC 连接", rpc.status === "connected" ? `${rpc.address} (${rpc.source})` : "未连接"],
+      ["模型后端状态", backend.ready ? `就绪 (${backend.provider})` : `异常: ${backend.error || backend.api_key || "未就绪"}`],
+      ["Hook / MCP 状态", `${doc.plugin_installed ? "Hook ✓" : "Hook ✕"} / ${doc.mcp_configured ? "MCP ✓" : "MCP ✕"}`],
+      ["数据目录", doc.data_dir || "-"],
+    ];
+    $("doctorStats").innerHTML = stats.map(([k, v]) => `
+      <div class="stat-box">
+        <div class="stat-label">${escapeHtml(k)}</div>
+        <div class="stat-val" style="font-size:12.5px;">${escapeHtml(String(v))}</div>
+      </div>
+    `).join("");
+
+    const keys = dash.env_keys || {};
+    $("envKeysList").innerHTML = Object.entries(keys).map(([k, ok]) => `
+      <span class="badge ${ok ? "ok" : ""}">${escapeHtml(k)}: ${ok ? "已设置" : "未设置"}</span>
+    `).join("");
+
+    const usage = dash.usage || {};
+    const byModel = usage.by_model || {};
+    const entries = Object.entries(byModel);
+    if (!entries.length) {
+      $("usageStats").innerHTML = `<div class="card-desc">暂无独立命名模型调用记录。</div>`;
+    } else {
+      $("usageStats").innerHTML = entries.map(([k, v]) => `
+        <div class="conv-row">
+          <div class="conv-main">
+            <div class="conv-title">${escapeHtml(k)}</div>
+            <div class="conv-meta">
+              <span>总调用: ${v.attempts}</span>
+              <span>成功: ${v.completed}</span>
+              <span>输入 Token: ${v.input_tokens}</span>
+              <span>输出 Token: ${v.output_tokens}</span>
+              <span>总 Token: ${v.total_tokens}</span>
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+  }
+
+  function renderConversations() {
+    const filter = ($("convFilterInput").value || "").trim().toLowerCase();
+    const list = (state.conversations || []).filter((c) => {
+      if (!filter) return true;
+      return (c.title || "").toLowerCase().includes(filter) || (c.id || "").toLowerCase().includes(filter);
+    });
+    const el = $("convList");
+    if (!list.length) {
+      el.innerHTML = `<div class="card-desc">未找到匹配的非子代理会话。</div>`;
+      return;
+    }
+    el.innerHTML = "";
+    for (const c of list) {
+      const row = document.createElement("div");
+      row.className = "conv-row";
+      const lockBadge = c.locked
+        ? `<span class="badge warn">已锁定${c.lock_reason ? " · " + escapeHtml(c.lock_reason) : ""}</span>`
+        : `<span class="badge ok">自动命名</span>`;
+      row.innerHTML = `
+        <div class="conv-main">
+          <div class="conv-title">${escapeHtml(c.title || "(无标题)")}</div>
+          <div class="conv-meta">
+            ${lockBadge}
+            <span class="mono">${escapeHtml(c.id.slice(0, 8))}</span>
+            <span>来源: ${escapeHtml(c.source || "-")}</span>
+            ${c.step_count ? `<span>步数: ${c.step_count}</span>` : ""}
+          </div>
+        </div>
+        <div class="btn-row"></div>
+      `;
+      const btns = row.querySelector(".btn-row");
+      const addAction = (label, action, primary = false) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = primary ? "btn primary" : "btn";
+        b.textContent = label;
+        b.addEventListener("click", () => handleConvAction(c.id, action, b));
+        btns.appendChild(b);
+      };
+      addAction("预览", "preview");
+      addAction("立即重命名", "apply", true);
+      addAction(c.locked ? "解锁" : "固定锁定", c.locked ? "unlock" : "lock");
+      el.appendChild(row);
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (ch) => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+    ));
+  }
+
+  function applyDashboard(dash) {
+    state.dashboard = dash;
+    state.draft = JSON.parse(JSON.stringify(dash.config));
+    if (Array.isArray(dash.conversations)) {
+      state.conversations = dash.conversations;
+    }
+    markDirty(false);
+    renderHeaderAndMeta();
+    syncDraftToForm();
+    if (dash.initial_section && ["model", "conversations", "usage"].includes(dash.initial_section)) {
+      setActiveTab(dash.initial_section);
+    } else {
+      bridge.reportSize();
+    }
+  }
+
+  async function refreshDashboard(includeConvs = true) {
+    try {
+      const res = await bridge.callServerTool("app_get_dashboard", {
+        include_conversations: includeConvs,
+        limit: 30,
+      });
+      if (res.structuredContent) {
+        applyDashboard(res.structuredContent);
+      }
+      showGlobalAlert("");
+    } catch (err) {
+      showGlobalAlert(`加载面板状态失败: ${err.message}`, "err");
+    }
+  }
+
+  async function handleConvAction(cid, action, btn) {
+    const box = $("convActionResult");
+    btn.disabled = true;
+    try {
+      const res = await bridge.callServerTool("app_conversation_action", {
+        conversation_id: cid,
+        action,
+      });
+      const sc = res.structuredContent || {};
+      if (Array.isArray(sc.conversations)) {
+        state.conversations = sc.conversations;
+        renderConversations();
+      }
+      const r = sc.result || {};
+      box.className = "banner info";
+      box.textContent = `会话 ${cid.slice(0, 8)} 操作 [${action}] 结果: status=${r.status || "-"}${r.title ? " | 标题: " + r.title : ""}${r.reason ? " | " + r.reason : ""}`;
+    } catch (err) {
+      box.className = "banner err";
+      box.textContent = `会话操作失败: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      bridge.reportSize();
+    }
+  }
+
+  function readFormIntoDraft() {
+    const d = state.draft;
+    if (!d) return;
+    if (d.provider === "agy") {
+      d.model = $("agyModelInput").value.trim();
+      d.agy_mode = $("agyModeSelect").value;
+      d.agy_bin = $("agyBinInput").value.trim() || null;
+    } else if (d.provider === "opencode") {
+      d.model = $("ocModelInput").value.trim();
+      d.opencode_wire_api = $("ocWireSelect").value;
+      d.base_url = $("ocBaseUrlInput").value.trim() || null;
+      d.api_key_env = $("ocKeyEnvInput").value.trim() || null;
+      d.opencode_version = $("ocVersionInput").value.trim() || null;
+      d.opencode_config_path = $("ocConfigPathInput").value.trim() || null;
+    } else {
+      d.model = $("directModelInput").value.trim();
+      d.base_url = $("directBaseUrlInput").value.trim() || null;
+      d.api_key_env = $("directKeyEnvInput").value.trim() || null;
+    }
+    const eff = $("effortSelect").value;
+    d.reasoning_effort = eff === "none" ? null : eff;
+    d.recent_turns = Number($("turnsInput").value || 5);
+    d.max_context_chars = Number($("charsInput").value || 14000);
+    d.model_timeout_seconds = Number($("timeoutInput").value || 30);
+    d.max_parallel_workers = Number($("workersInput").value || 2);
+  }
+
+  function bindEvents() {
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+    });
+
+    $("refreshBtn").addEventListener("click", () => refreshDashboard(true));
+    $("reloadConvsBtn").addEventListener("click", () => refreshDashboard(true));
+    $("convFilterInput").addEventListener("input", renderConversations);
+
+    $("enabledToggle").addEventListener("click", () => {
+      if (!state.draft) return;
+      state.draft.enabled = !state.draft.enabled;
+      markDirty();
+      syncDraftToForm();
+    });
+
+    document.querySelectorAll("#providerGrid .seg-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        if (!state.draft) return;
+        const nextP = card.dataset.provider;
+        if (nextP !== state.draft.provider) {
+          state.draft.provider = nextP;
+          state.draft.model = defaultModelFor(nextP);
+          state.draft.base_url = null;
+          state.draft.api_key_env = null;
+          showTestResult("");
+          markDirty();
+          syncDraftToForm();
+        }
+      });
+    });
+
+    document.querySelectorAll("#agyPresets .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (!state.draft) return;
+        state.draft.model = chip.dataset.model;
+        markDirty();
+        syncDraftToForm();
+      });
+    });
+
+    document.querySelectorAll("#directPresets .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (!state.draft) return;
+        state.draft.provider = chip.dataset.provider;
+        state.draft.model = chip.dataset.model;
+        state.draft.base_url = chip.dataset.base || null;
+        state.draft.api_key_env = chip.dataset.env || null;
+        markDirty();
+        syncDraftToForm();
+      });
+    });
+
+    [
+      "agyModelInput", "agyModeSelect", "agyBinInput",
+      "ocModelInput", "ocWireSelect", "ocBaseUrlInput", "ocKeyEnvInput", "ocVersionInput", "ocConfigPathInput",
+      "directModelInput", "directBaseUrlInput", "directKeyEnvInput",
+      "effortSelect", "turnsInput", "charsInput", "timeoutInput", "workersInput"
+    ].forEach((id) => {
+      const handler = () => {
+        readFormIntoDraft();
+        markDirty();
+        if (id === "ocKeyEnvInput") updateEnvStatusLabel("ocKeyStatus", $("ocKeyEnvInput").value);
+        if (id === "directKeyEnvInput") updateEnvStatusLabel("directKeyStatus", $("directKeyEnvInput").value);
+      };
+      $(id).addEventListener("input", handler);
+      if ($(id).tagName === "SELECT") {
+        $(id).addEventListener("change", handler);
+      }
+    });
+
+    $("saveBtn").addEventListener("click", async () => {
+      readFormIntoDraft();
+      $("saveBtn").disabled = true;
+      try {
+        const res = await bridge.callServerTool("app_save_config", { patch: state.draft });
+        if (res.structuredContent) {
+          applyDashboard(res.structuredContent);
+        }
+        showTestResult("配置已保存到 config.json 并实时生效。", "ok");
+      } catch (err) {
+        showTestResult(`保存失败: ${err.message}`, "err");
+      } finally {
+        $("saveBtn").disabled = false;
+      }
+    });
+
+    $("resetBtn").addEventListener("click", async () => {
+      $("resetBtn").disabled = true;
+      try {
+        const res = await bridge.callServerTool("app_save_config", { reset_defaults: true });
+        if (res.structuredContent) {
+          applyDashboard(res.structuredContent);
+        }
+        showTestResult("已恢复默认配置（AGY 内置 flash_lite）。", "info");
+      } catch (err) {
+        showTestResult(`重置失败: ${err.message}`, "err");
+      } finally {
+        $("resetBtn").disabled = false;
+      }
+    });
+
+    const runModelTest = async (runSample) => {
+      readFormIntoDraft();
+      $("checkDraftBtn").disabled = true;
+      $("testSampleBtn").disabled = true;
+      showTestResult(runSample ? "正在发送样本对话到选定模型进行实机命名测试…" : "正在校验当前配置与凭证…", "info");
+      try {
+        const res = await bridge.callServerTool("app_test_model", {
+          draft_config: state.draft,
+          run_sample: runSample,
+        });
+        const sc = res.structuredContent || {};
+        if (runSample) {
+          const cand = sc.candidate || {};
+          const tok = (sc.usage && sc.usage.total_tokens) ? ` · ${sc.usage.total_tokens} tokens` : "";
+          showTestResult(
+            `测试成功（${sc.elapsed_ms} ms${tok}）-> action=${cand.action}, title="${cand.title || ""}" (${cand.reason || ""})`,
+            "ok"
+          );
+        } else {
+          showTestResult(`校验通过：${(sc.readiness && sc.readiness.detail) || "就绪"}`, "ok");
+        }
+      } catch (err) {
+        showTestResult(`测试失败：${err.message}`, "err");
+      } finally {
+        $("checkDraftBtn").disabled = false;
+        $("testSampleBtn").disabled = false;
+        bridge.reportSize();
+      }
+    };
+
+    $("checkDraftBtn").addEventListener("click", () => runModelTest(false));
+    $("testSampleBtn").addEventListener("click", () => runModelTest(true));
+  }
+
+  const bridge = new McpAppBridge();
+  bridge.onhostcontextchanged = (ctx) => applyHostContext(ctx);
+  bridge.ontoolresult = (res) => {
+    state.receivedToolResult = true;
+    if (res && res.structuredContent) {
+      applyDashboard(res.structuredContent);
+    }
+  };
+
+  if (typeof ResizeObserver !== "undefined") {
+    let resizeTimer = null;
+    new ResizeObserver(() => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => bridge.reportSize(), 80);
+    }).observe(document.body);
+  }
+
+  bindEvents();
+
+  (async () => {
+    try {
+      const initRes = await bridge.connect();
+      if (initRes.hostContext) applyHostContext(initRes.hostContext);
+      bridge.reportSize();
+      setTimeout(() => {
+        if (!state.receivedToolResult) {
+          refreshDashboard(true);
+        }
+      }, 180);
+    } catch (err) {
+      if (window.__MOCK_DASHBOARD__) {
+        applyDashboard(window.__MOCK_DASHBOARD__);
+      } else {
+        showGlobalAlert(`未能连接 Antigravity MCP App Host：${err.message}`, "warn");
+      }
+    }
+  })();
+})();
+</script>
+</body>
+</html>

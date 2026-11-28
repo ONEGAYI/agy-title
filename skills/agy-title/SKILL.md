@@ -9,6 +9,15 @@ description: 管理和控制 Antigravity 会话自动命名（agy-title）。当
 
 ## 常用操作
 
+### 1. 打开交互式设置面板（推荐）
+
+`agy-title` 内置官方原生 **MCP App** 设置面板，用户也可在左侧边栏 **Plugins > AGY Title** 或右上角侧边栏 **`+` 菜单 > AGY Title** 手动打开；对话中当用户要求打开设置、切换或调整 `model` 时，优先调用 MCP 工具：
+
+- `open_settings`（可传入 `section: "model" | "conversations" | "usage"`）：打开设置面板并展示配置界面
+- `get_title_settings` / `update_title_settings`：读取或直接通过工具参数更新当前 `provider` / `model` / `enabled` 等配置
+
+### 2. CLI 与快捷控制
+
 在插件目录（仓库或 `~/.gemini/config/plugins/agy-title`）下执行 `scripts/agy_title.py`（Windows 用 `py -3 -X utf8`，macOS/Linux 用 `python3 -X utf8`）：
 
 - **检查环境与状态**：

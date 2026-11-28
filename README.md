@@ -33,9 +33,19 @@
 py -3 -X utf8 scripts/agy_title.py install
 ```
 
-该命令会将插件同步到 `~/.gemini/config/plugins/agy-title` 并生成当前操作系统对应的 `hooks.json`。安装后对**新开启的会话**立即自动生效。
+该命令会将插件同步到 `~/.gemini/config/plugins/agy-title`，并按当前操作系统生成 `hooks.json` 与 `mcp_config.json`。安装后对**新开启的会话**自动生效。
 
-### 2. 选择或切换模型后端
+### 2. 在图形设置面板中配置模型（推荐）
+
+`agy-title` 随插件附带基于 Antigravity 官方 **MCP App** 规范的交互式设置面板（零外部依赖、自动适配浅/深色主题），可通过以下任意方式打开：
+
+- 左侧边栏 **Plugins > AGY Title**（全页视图）
+- 右侧边栏 **`+` 菜单 / 插件面板 > AGY Title**（侧边栏视图）
+- 对话中输入：**「打开 AGY Title 设置面板配置命名模型」**（触发 `open_settings`）
+
+面板内支持切换四类后端、一键点击本机探测到的 OpenCode 模型、测试样本命名生成效果、管理会话标题锁定状态，以及查看独立模型用量与 `doctor` 诊断。
+
+### 3. 通过 CLI 选择或切换模型后端
 
 ```powershell
 # 默认：AGY 内置 flash_lite（免配置外部 API Key）
@@ -52,7 +62,7 @@ py -3 -X utf8 scripts/agy_title.py configure --provider gemini --model gemini-2.
 py -3 -X utf8 scripts/agy_title.py configure --provider openai_compat --base-url https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY
 ```
 
-### 3. 运行自检与日常控制
+### 4. 运行自检与日常控制
 
 Windows 下使用 `py -3 -X utf8`，macOS / Linux 下使用 `python3 -X utf8`：
 

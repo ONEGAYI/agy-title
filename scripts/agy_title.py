@@ -84,8 +84,8 @@ def atomic_json(path: Path, value: dict) -> None:
             os.unlink(filename)
 
 
-def load_config(root: Path) -> dict:
-    config = DEFAULTS | read_json(root / "config.json")
+def validate_config(raw: dict) -> dict:
+    config = DEFAULTS | raw
     if not isinstance(config["enabled"], bool):
         raise ValueError("enabled 必须是布尔值")
     if config["provider"] not in ("agy", "opencode", "gemini", "openai_compat"):
@@ -108,7 +108,127 @@ def load_config(root: Path) -> dict:
             raise ValueError(f"{key} 必须在 {lower}～{upper} 之间")
     if not isinstance(config["model"], str) or not config["model"].strip():
         raise ValueError("model 不能为空")
+    config["model"] = config["model"].strip()
     return config
+
+
+def load_config(root: Path) -> dict:
+    return validate_config(read_json(root / "config.json"))
+
+
+def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> dict:
+    """校验并原子更新 config.json，供 CLI 与 MCP App 设置面板共用。"""
+    config_path = root / "config.json"
+    current = load_config(root)
+    stored = {} if reset_defaults else read_json(config_path)
+    next_raw = dict(stored)
+
+    if "provider" in patch and patch["provider"]:
+        new_provider = str(patch["provider"]).strip()
+        if new_provider != current.get("provider") and not str(patch.get("model") or "").strip():
+            next_raw["model"] = _default_model_for_provider(new_provider)
+        next_raw["provider"] = new_provider
+
+    for key in (
+        "enabled",
+        "model",
+        "base_url",
+        "api_key_env",
+        "agy_mode",
+        "agy_bin",
+        "opencode_wire_api",
+        "opencode_config_path",
+        "opencode_version",
+        "opencode_headers",
+        "reasoning_effort",
+        "recent_turns",
+        "max_context_chars",
+        "model_timeout_seconds",
+        "max_parallel_workers",
+    ):
+        if key not in patch:
+            continue
+        val = patch[key]
+        if key in ("base_url", "api_key_env", "agy_bin", "opencode_config_path", "opencode_version"):
+            next_raw[key] = str(val).strip() or None if val is not None else None
+        elif key == "reasoning_effort":
+            next_raw[key] = None if val in (None, "", "none") else str(val).strip()
+        elif key == "model" and val is not None:
+            next_raw[key] = str(val).strip()
+        else:
+            next_raw[key] = val
+
+    validated = validate_config(next_raw)
+    atomic_json(config_path, next_raw)
+    return validated
+
+
+def set_conversation_lock(
+    root: Path,
+    backend: AntigravityBackend,
+    conversation_id: str,
+    locked: bool,
+) -> dict:
+    """安全锁定或解锁单个会话的标题自动更新状态。"""
+    cid = valid_id(conversation_id)
+    current_title = ""
+    read_ok = False
+    try:
+        current_title = backend.read(cid).get("name") or ""
+        read_ok = True
+    except BackendError:
+        pass
+    with thread_lock(root, cid, 5) as acquired:
+        if not acquired:
+            raise BackendError("会话正忙，请稍后重试")
+        p = state_path(root, cid)
+        state = read_json(p)
+        state.update(
+            locked=locked,
+            lock_reason="manual_lock" if locked else "",
+        )
+        if read_ok:
+            state["last_seen_title"] = current_title
+        elif not locked:
+            state.pop("last_seen_title", None)
+            state.pop("last_generated_title", None)
+        state.pop("last_fingerprint", None)
+        state.pop("pending_title", None)
+        atomic_json(p, state)
+        return {
+            "status": "locked" if locked else "unlocked",
+            "conversation_id": cid,
+            "title": state.get("last_seen_title", ""),
+        }
+
+
+def run_conversation_action(
+    root: Path,
+    config: dict,
+    conversation_id: str,
+    *,
+    apply: bool = False,
+    transcript_path: str | None = None,
+) -> dict:
+    """预览或立即应用单个会话的新标题。"""
+    cid = valid_id(conversation_id)
+    backend = AntigravityBackend()
+    rpc_client = backend.get_rpc(cid)
+    return process_conversation(
+        backend,
+        lambda ctx: limited_title(
+            root,
+            config,
+            ctx,
+            before_model=lambda: ensure_title_active(cid, root),
+            rpc_client=rpc_client,
+        ),
+        cid,
+        root,
+        config,
+        apply=apply,
+        transcript_path=transcript_path,
+    )
 
 
 def valid_id(value: str) -> str:
@@ -662,6 +782,11 @@ def doctor(root: Path, config: dict, conversation_id: str | None = None) -> dict
 
     plugin_dir = Path.home() / ".gemini" / "config" / "plugins" / "agy-title"
     output["plugin_installed"] = (plugin_dir / "hooks.json").is_file() and (plugin_dir / "plugin.json").is_file()
+    output["mcp_configured"] = (
+        (plugin_dir / "mcp_config.json").is_file()
+        and (plugin_dir / "scripts" / "mcp_server.py").is_file()
+        and (plugin_dir / "assets" / "settings.html").is_file()
+    )
     if conversation_id:
         cid = valid_id(conversation_id)
         backend = AntigravityBackend(agy_home, rpc_client=rpc)
@@ -677,6 +802,26 @@ def doctor(root: Path, config: dict, conversation_id: str | None = None) -> dict
             "transcript_found": bool(conv.get("transcript_path")),
         }
     return output
+
+
+def build_mcp_config_payload() -> dict:
+    if sys.platform == "win32":
+        command = "py"
+        args = ["-3", "-X", "utf8", "${PLUGIN_ROOT}/scripts/mcp_server.py"]
+    else:
+        command = "python3"
+        args = ["-X", "utf8", "${PLUGIN_ROOT}/scripts/mcp_server.py"]
+    return {
+        "mcpServers": {
+            "settings": {
+                "command": command,
+                "args": args,
+                "env": {
+                    "PYTHONUTF8": "1",
+                },
+            }
+        }
+    }
 
 
 def install_plugin(target_dir: Path | None = None) -> dict:
@@ -712,7 +857,14 @@ def install_plugin(target_dir: Path | None = None) -> dict:
         }
     }
     atomic_json(dest / "hooks.json", hooks_payload)
-    return {"status": "installed", "target": str(dest), "hook_command": hook_cmd}
+    mcp_payload = build_mcp_config_payload()
+    atomic_json(dest / "mcp_config.json", mcp_payload)
+    return {
+        "status": "installed",
+        "target": str(dest),
+        "hook_command": hook_cmd,
+        "mcp_server": mcp_payload["mcpServers"]["settings"]["command"],
+    }
 
 
 def _default_model_for_provider(provider: str) -> str:
@@ -822,38 +974,33 @@ def main() -> int:
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
         if args.command in ("pause", "resume", "configure"):
-            config_path = root / "config.json"
-            changes = read_json(config_path)
+            patch: dict = {}
             if args.command in ("pause", "resume"):
-                changes["enabled"] = args.command == "resume"
+                patch["enabled"] = args.command == "resume"
             else:
                 if args.provider:
-                    old_provider = config.get("provider")
-                    changes["provider"] = args.provider
-                    if not args.model and args.provider != old_provider:
-                        changes["model"] = _default_model_for_provider(args.provider)
+                    patch["provider"] = args.provider
                 if args.model:
-                    changes["model"] = args.model.strip()
+                    patch["model"] = args.model
                 if args.base_url is not None:
-                    changes["base_url"] = args.base_url.strip() or None
+                    patch["base_url"] = args.base_url
                 if args.api_key_env is not None:
-                    changes["api_key_env"] = args.api_key_env.strip() or None
+                    patch["api_key_env"] = args.api_key_env
                 if args.agy_mode is not None:
-                    changes["agy_mode"] = args.agy_mode
+                    patch["agy_mode"] = args.agy_mode
                 if args.agy_bin is not None:
-                    changes["agy_bin"] = args.agy_bin.strip() or None
+                    patch["agy_bin"] = args.agy_bin
                 if args.opencode_wire_api is not None:
-                    changes["opencode_wire_api"] = args.opencode_wire_api
+                    patch["opencode_wire_api"] = args.opencode_wire_api
                 if args.opencode_config is not None:
-                    changes["opencode_config_path"] = args.opencode_config.strip() or None
+                    patch["opencode_config_path"] = args.opencode_config
                 if args.opencode_version is not None:
-                    changes["opencode_version"] = args.opencode_version.strip() or None
+                    patch["opencode_version"] = args.opencode_version
                 if args.reasoning_effort is not None:
-                    changes["reasoning_effort"] = None if args.reasoning_effort == "none" else args.reasoning_effort
+                    patch["reasoning_effort"] = args.reasoning_effort
                 if args.timeout is not None:
-                    changes["model_timeout_seconds"] = args.timeout
-            atomic_json(config_path, changes)
-            print(json.dumps(load_config(root), ensure_ascii=False, indent=2))
+                    patch["model_timeout_seconds"] = args.timeout
+            print(json.dumps(update_config(root, patch), ensure_ascii=False, indent=2))
             return 0
         if args.command == "status":
             threads = list((root / "threads").glob("*.json")) if (root / "threads").is_dir() else []
@@ -869,50 +1016,14 @@ def main() -> int:
             print(json.dumps(install_plugin(Path(args.target) if args.target else None), ensure_ascii=False, indent=2))
             return 0
         if args.command in ("lock", "unlock"):
-            cid = valid_id(args.conversation_id)
-            backend = AntigravityBackend()
-            current_title = ""
-            read_ok = False
-            try:
-                current_title = backend.read(cid).get("name") or ""
-                read_ok = True
-            except BackendError:
-                pass
-            with thread_lock(root, cid, 5) as acquired:
-                if not acquired:
-                    raise BackendError("会话正忙，请稍后重试")
-                p = state_path(root, cid)
-                state = read_json(p)
-                state.update(
-                    locked=(args.command == "lock"),
-                    lock_reason="manual_lock" if args.command == "lock" else "",
-                )
-                if read_ok:
-                    state["last_seen_title"] = current_title
-                elif args.command == "unlock":
-                    state.pop("last_seen_title", None)
-                    state.pop("last_generated_title", None)
-                state.pop("last_fingerprint", None)
-                state.pop("pending_title", None)
-                atomic_json(p, state)
-                print(json.dumps({"status": args.command + "ed", "conversation_id": cid, "title": state.get("last_seen_title", "")}, ensure_ascii=False))
+            res = set_conversation_lock(root, AntigravityBackend(), args.conversation_id, args.command == "lock")
+            print(json.dumps(res, ensure_ascii=False))
             return 0
         if args.command == "rename":
-            cid = valid_id(args.conversation_id)
-            backend = AntigravityBackend()
-            rpc_client = backend.get_rpc(cid)
-            res = process_conversation(
-                backend,
-                lambda ctx: limited_title(
-                    root,
-                    config,
-                    ctx,
-                    before_model=lambda: ensure_title_active(cid, root),
-                    rpc_client=rpc_client,
-                ),
-                cid,
+            res = run_conversation_action(
                 root,
                 config,
+                args.conversation_id,
                 apply=args.apply,
                 transcript_path=args.transcript,
             )

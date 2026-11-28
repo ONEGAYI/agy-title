@@ -204,6 +204,8 @@ class TestAgyAdapter(unittest.TestCase):
                         backend.list_active_titles(project_id="proj-1"),
                         {cid: "🧩 agy-title｜插件移植完善"},
                     )
+                    visible_convs = backend.list_conversations()
+                    self.assertEqual([c["id"] for c in visible_convs], [cid])
                 finally:
                     if old_addr is not None:
                         os.environ["ANTIGRAVITY_LS_ADDRESS"] = old_addr
@@ -265,6 +267,7 @@ class TestAgyAdapter(unittest.TestCase):
             self.assertEqual(conv["cwd"], "D:/CODE/agy-title")
             self.assertEqual(conv["project_id"], "proj-db")
             self.assertEqual(len(conv["turns"]), 1)
+            self.assertEqual([c["id"] for c in backend.list_conversations()], [cid])
 
             with self.assertRaises(BackendError):
                 backend.rename(cid, "🧩 agy-title｜测试")

@@ -631,6 +631,88 @@ class AntigravityBackend:
                 titles[cid] = title
         return titles
 
+    def list_conversations(self, *, project_id: str | None = None, limit: int = 30) -> list[dict]:
+        """列出可见的非子代理/非临时会话，优先结合 RPC 与本地 SQLite 元数据。"""
+        items_by_id: dict[str, dict] = {}
+        if self.db_path.is_file():
+            try:
+                with closing(self._connect(readonly=True)) as conn:
+                    rows = conn.execute(
+                        """
+                        SELECT conversation_id, title, step_count, parent_conversation_id,
+                               nesting_depth, status, last_modified_time, project_id, workspace_uris
+                        FROM conversation_summaries
+                        ORDER BY last_modified_time DESC
+                        LIMIT ?
+                        """,
+                        (max(limit * 3, 100),),
+                    ).fetchall()
+                for row in rows:
+                    cid = str(row[0] or "").strip()
+                    title = str(row[1] or "").strip()
+                    parent_id = str(row[3] or "").strip()
+                    depth = int(row[4] or 0)
+                    proj = str(row[7] or "").strip()
+                    if not cid or parent_id or depth > 0 or title == EPHEMERAL_WORKER_TITLE:
+                        continue
+                    if project_id and proj != project_id:
+                        continue
+                    items_by_id[cid] = {
+                        "id": cid,
+                        "title": title,
+                        "explicit_title": "",
+                        "summary_title": title,
+                        "step_count": int(row[2] or 0),
+                        "status": str(row[5] or ""),
+                        "updated_at": str(row[6] or ""),
+                        "project_id": proj,
+                        "cwd": workspace_dir_from_uris(str(row[8] or "")),
+                        "source": "sqlite",
+                    }
+            except (BackendError, sqlite3.Error):
+                pass
+
+        rpc = self.get_rpc()
+        if rpc is not None:
+            try:
+                rpc_convs = rpc.list_conversations(project_id=project_id or None, page_size=100)
+            except BackendError:
+                rpc_convs = []
+            for conv in rpc_convs:
+                cid = str(conv.get("id") or "").strip()
+                if not cid:
+                    continue
+                meta = conv.get("metadata") or {}
+                annotations = conv.get("annotations") or {}
+                state_obj = conv.get("state") or {}
+                tags = [str(t) for t in (meta.get("tags") or [])]
+                explicit_title = str(annotations.get("title") or "").strip()
+                summary_title = str(state_obj.get("summary") or "").strip()
+                if meta.get("parentConversationId") or EPHEMERAL_WORKER_TAG in tags or explicit_title == EPHEMERAL_WORKER_TITLE:
+                    items_by_id.pop(cid, None)
+                    continue
+                prev = items_by_id.get(cid) or {}
+                eff_title = explicit_title or summary_title or prev.get("title", "")
+                items_by_id[cid] = {
+                    "id": cid,
+                    "title": eff_title,
+                    "explicit_title": explicit_title,
+                    "summary_title": summary_title,
+                    "step_count": prev.get("step_count", 0),
+                    "status": str(state_obj.get("runState") or prev.get("status", "")),
+                    "updated_at": str(meta.get("updatedAt") or meta.get("lastUpdatedAt") or prev.get("updated_at") or ""),
+                    "project_id": str(meta.get("projectId") or prev.get("project_id") or ""),
+                    "cwd": prev.get("cwd", ""),
+                    "source": "rpc",
+                }
+
+        ordered = sorted(
+            items_by_id.values(),
+            key=lambda item: (item.get("updated_at") or "", 1 if item.get("source") == "rpc" else 0),
+            reverse=True,
+        )
+        return ordered[: max(1, limit)]
+
     def rename(self, conversation_id: str, new_title: str) -> None:
         rpc = self.get_rpc(conversation_id)
         if rpc is None:

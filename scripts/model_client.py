@@ -219,15 +219,130 @@ def _detect_opencode_version(config: dict) -> str:
     return "1.18.18"
 
 
-def resolve_opencode_profile(config: dict) -> dict:
-    """结合用户显式配置与本机 opencode.json(c) 解析最终请求参数。"""
+def _load_opencode_merged_config(explicit_path: str | None = None) -> tuple[dict, list[str]]:
+    """读取并深度合并 opencode.json / opencode.jsonc，同时返回实际命中的配置文件路径。"""
     oc_cfg: dict = {}
-    for candidate in _opencode_config_candidates(config.get("opencode_config_path")):
+    loaded_files: list[str] = []
+    for candidate in _opencode_config_candidates(explicit_path):
         if candidate.is_file():
             try:
                 oc_cfg = _deep_merge_dict(oc_cfg, _read_jsonc(candidate))
+                loaded_files.append(str(candidate))
             except (OSError, ValueError):
                 continue
+    return oc_cfg, loaded_files
+
+
+def _find_opencode_api_key(provider_id: str, p_cfg: dict, p_opts: dict, config: dict) -> tuple[str, list[str]]:
+    """按优先级解析 OpenCode API Key，同时返回候选环境变量名清单。"""
+    defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
+    env_candidates: list[str] = []
+    explicit_env = (config.get("api_key_env") or "").strip()
+    if explicit_env:
+        env_candidates.append(explicit_env)
+    raw_inline = str(p_opts.get("apiKey") or "").strip()
+    inline_env = re.fullmatch(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", raw_inline)
+    if inline_env and inline_env.group(1) not in env_candidates:
+        env_candidates.append(inline_env.group(1))
+    if isinstance(p_cfg.get("env"), list):
+        for item in p_cfg["env"]:
+            s = str(item).strip()
+            if s and s not in env_candidates:
+                env_candidates.append(s)
+    if defaults.get("api_key_env") and defaults["api_key_env"] not in env_candidates:
+        env_candidates.append(defaults["api_key_env"])
+
+    api_key = ""
+    if explicit_env:
+        api_key = os.environ.get(explicit_env, "").strip()
+    if not api_key:
+        api_key = _resolve_secret_value(raw_inline)
+    if not api_key:
+        for env_name in env_candidates:
+            api_key = os.environ.get(env_name, "").strip()
+            if api_key:
+                break
+    if not api_key:
+        api_key = _load_opencode_auth(provider_id)
+    return api_key, env_candidates
+
+
+def inspect_opencode_environment(config: dict) -> dict:
+    """只读探测本机 OpenCode 配置与可用模型（不泄露任何 API Key 明文）。"""
+    oc_cfg, loaded_files = _load_opencode_merged_config(config.get("opencode_config_path"))
+    small_model = str(oc_cfg.get("small_model") or "").strip()
+    default_model = str(oc_cfg.get("model") or "").strip()
+    providers = oc_cfg.get("provider") or oc_cfg.get("providers") or {}
+    provider_list: list[dict] = []
+    suggested_models: list[str] = []
+    for candidate in (small_model, default_model):
+        if candidate and candidate not in suggested_models:
+            suggested_models.append(candidate)
+
+    if isinstance(providers, dict):
+        for pid, raw_cfg in providers.items():
+            if not isinstance(raw_cfg, dict):
+                continue
+            p_opts = raw_cfg.get("options") or raw_cfg.get("settings") or {}
+            p_opts = p_opts if isinstance(p_opts, dict) else {}
+            defaults = _OPENCODE_PROVIDER_DEFAULTS.get(str(pid).lower(), {})
+            npm_pkg = str(raw_cfg.get("npm") or raw_cfg.get("package") or "").strip()
+            wire_api = _NPM_TO_WIRE_API.get(npm_pkg) or defaults.get("wire_api") or "chat_completions"
+            base_url = str(
+                p_opts.get("baseURL")
+                or p_opts.get("baseUrl")
+                or raw_cfg.get("api")
+                or defaults.get("base_url")
+                or ""
+            ).strip()
+            models_map = raw_cfg.get("models") if isinstance(raw_cfg.get("models"), dict) else {}
+            model_ids = [str(mid).strip() for mid in models_map.keys() if str(mid).strip()]
+            for mid in model_ids:
+                full = f"{pid}/{mid}"
+                if full not in suggested_models:
+                    suggested_models.append(full)
+            api_key, env_candidates = _find_opencode_api_key(str(pid), raw_cfg, p_opts, config)
+            provider_list.append({
+                "id": str(pid),
+                "name": str(raw_cfg.get("name") or pid),
+                "wire_api": wire_api,
+                "base_url": base_url,
+                "models": model_ids,
+                "env_candidates": env_candidates,
+                "api_key_configured": bool(api_key),
+            })
+
+    return {
+        "config_files": loaded_files,
+        "small_model": small_model,
+        "default_model": default_model,
+        "suggested_models": suggested_models,
+        "providers": provider_list,
+    }
+
+
+def probe_environment_keys(config: dict) -> dict[str, bool]:
+    """只读返回常用 API Key 环境变量的存在布尔状态（不返回密钥原文）。"""
+    names = [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "SILICONFLOW_API_KEY",
+        "Z_AI_API_KEY",
+        "XAI_API_KEY",
+    ]
+    custom = (config.get("api_key_env") or "").strip()
+    if custom and custom not in names:
+        names.insert(0, custom)
+    return {name: bool(os.environ.get(name, "").strip()) for name in names}
+
+
+def resolve_opencode_profile(config: dict) -> dict:
+    """结合用户显式配置与本机 opencode.json(c) 解析最终请求参数。"""
+    oc_cfg, _ = _load_opencode_merged_config(config.get("opencode_config_path"))
 
     raw_model = (config.get("model") or "").strip()
     if not raw_model or raw_model.lower() == "auto":
@@ -266,23 +381,7 @@ def resolve_opencode_profile(config: dict) -> dict:
     if not base_url:
         raise BackendError(f"OpenCode provider '{provider_id}' 缺少 base_url；请通过 configure --base-url 指定")
 
-    api_key = ""
-    if config.get("api_key_env"):
-        api_key = os.environ.get(str(config["api_key_env"]).strip(), "").strip()
-    if not api_key:
-        api_key = _resolve_secret_value(p_opts.get("apiKey"))
-    if not api_key:
-        env_candidates: list[str] = []
-        if isinstance(p_cfg.get("env"), list):
-            env_candidates.extend(str(x) for x in p_cfg["env"] if x)
-        if defaults.get("api_key_env"):
-            env_candidates.append(defaults["api_key_env"])
-        for env_name in env_candidates:
-            api_key = os.environ.get(env_name, "").strip()
-            if api_key:
-                break
-    if not api_key:
-        api_key = _load_opencode_auth(provider_id)
+    api_key, _ = _find_opencode_api_key(provider_id, p_cfg, p_opts, config)
     if not api_key:
         hint_env = config.get("api_key_env") or defaults.get("api_key_env") or "API_KEY"
         raise BackendError(f"OpenCode provider '{provider_id}' 缺少 API Key；请设置环境变量 {hint_env} 或在 opencode.json 配置")
