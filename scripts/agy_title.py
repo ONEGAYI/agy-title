@@ -33,7 +33,7 @@ from model_client import (
     inspect_backend_status,
     inspect_opencode_environment,
 )
-from usage_ledger import usage_report, usage_scope
+from usage_ledger import merge_usage, usage_report, usage_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {
@@ -560,10 +560,6 @@ def process_conversation(
         return result
 
 
-def _merge_usage(left: dict, right: dict) -> dict:
-    return {key: left.get(key, 0) + right.get(key, 0) for key in left.keys() | right.keys()}
-
-
 def _has_title_conflict(
     root: Path,
     conversation_id: str,
@@ -609,7 +605,7 @@ def _generate_candidate_once(
     except ModelSkipped as exc:
         return {"status": exc.status}, {}, {}, skipped
 
-    total_usage = _merge_usage(total_usage, usage)
+    total_usage = merge_usage(total_usage, usage)
     candidate = validate_candidate(candidate, before["title"])
     project_id = conv.get("project_id", "")
     conflicts = _has_title_conflict(root, conversation_id, candidate, before["scope_key"], backend, project_id)
@@ -624,7 +620,7 @@ def _generate_candidate_once(
         except ModelSkipped as exc:
             return {"status": exc.status, "usage": total_usage}, {}, total_usage, skipped
         candidate = validate_candidate(candidate, before["title"])
-        total_usage = _merge_usage(total_usage, retry_usage)
+        total_usage = merge_usage(total_usage, retry_usage)
         if _has_title_conflict(root, conversation_id, candidate, before["scope_key"], backend, project_id):
             return {"status": "ambiguous_title", "title": before["title"], "usage": total_usage}, {}, total_usage, skipped
     return None, candidate, total_usage, skipped
@@ -972,15 +968,26 @@ def _handle_worker_command(root: Path, config: dict, event_file: str) -> int:
         except OSError:
             pass
     cwd = event.get("cwd") or workspace_dir_from_uris(json.dumps(event.get("workspacePaths") or []))
-    res = run_conversation_action(
-        root,
-        config,
-        event["conversationId"],
-        apply=True,
-        transcript_path=event.get("transcriptPath"),
-        cwd=cwd,
-        wait_for_lock=True,
-    )
+    try:
+        res = run_conversation_action(
+            root,
+            config,
+            event["conversationId"],
+            apply=True,
+            transcript_path=event.get("transcriptPath"),
+            cwd=cwd,
+            wait_for_lock=True,
+        )
+    except Exception as exc:
+        try:
+            audit(
+                root,
+                valid_id(event["conversationId"]),
+                {"status": "error", "error_type": type(exc).__name__, "error": str(exc)[:300]},
+            )
+        except Exception:
+            pass
+        raise
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 

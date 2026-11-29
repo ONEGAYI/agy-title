@@ -23,7 +23,7 @@ from agy_adapter import (
     resolve_antigravity_home,
     resolve_transcript_path,
 )
-from usage_ledger import begin_attempt
+from usage_ledger import begin_attempt, merge_usage
 
 SCHEMA = {
     "type": "object",
@@ -1152,5 +1152,5 @@ def generate_title(
             before_model=before_model,
             rpc_client=rpc_client,
         )
-        usage = {key: usage.get(key, 0) + retry_usage.get(key, 0) for key in usage.keys() | retry_usage.keys()}
+        usage = merge_usage(usage, retry_usage)
     return candidate, usage
