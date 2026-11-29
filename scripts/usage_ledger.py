@@ -71,6 +71,25 @@ class AttemptRecorder:
         })
 
 
+def _is_numeric_usage(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def merge_usage(left: dict | None, right: dict | None) -> dict:
+    """合并两次模型调用的 usage 字典：数值字段求和，非数值元数据（如 executed_model）保留最新非空值。"""
+    merged: dict = dict(left or {})
+    for key, value in (right or {}).items():
+        if value is None or value == "":
+            continue
+        existing = merged.get(key)
+        if _is_numeric_usage(value):
+            base = existing if _is_numeric_usage(existing) else 0
+            merged[key] = base + value
+        else:
+            merged[key] = value
+    return merged
+
+
 def begin_attempt(config: dict) -> AttemptRecorder | None:
     scope = _ACTIVE_SCOPE.get()
     if scope is None:

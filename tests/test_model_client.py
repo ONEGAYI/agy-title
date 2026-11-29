@@ -32,33 +32,34 @@ class _FakeHTTPResponse:
 
 
 class _FakeRPC:
-    def __init__(self, agy_home: Path, reply_text: str, *, fail_parse: bool = False):
+    def __init__(self, agy_home: Path, reply_texts: str | list[str], *, fail_parse: bool = False, executed_model: str = ""):
         self.agy_home = agy_home
-        self.reply_text = reply_text
+        self.reply_texts = [reply_texts] if isinstance(reply_texts, str) else list(reply_texts)
         self.fail_parse = fail_parse
+        self.executed_model = executed_model
         self.created: list[dict] = []
         self.deleted: list[str] = []
         self.polls = 0
         self.temp_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
     def create_conversation(self, prompt: str, *, model: str = "flash_lite", title: str = "", tags=None, project_id=None, timeout=10.0):
+        idx = min(len(self.created), len(self.reply_texts) - 1)
+        reply = self.reply_texts[idx]
+        self.polls = 0
         self.created.append({"prompt": prompt, "model": model, "title": title, "tags": tags})
         t_path = self.agy_home / "brain" / self.temp_id / ".system_generated" / "logs" / "transcript_full.jsonl"
         t_path.parent.mkdir(parents=True, exist_ok=True)
-        t_path.write_text(
-            json.dumps(
-                {
-                    "step_index": 1,
-                    "source": "MODEL",
-                    "type": "PLANNER_RESPONSE",
-                    "input_tokens": 500,
-                    "output_tokens": 20,
-                    "content": "not json" if self.fail_parse else self.reply_text,
-                },
-                ensure_ascii=False,
-            ) + "\n",
-            encoding="utf-8",
-        )
+        step_payload = {
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 500,
+            "output_tokens": 20,
+            "content": "not json" if self.fail_parse else reply,
+        }
+        if self.executed_model:
+            step_payload["model"] = self.executed_model
+        t_path.write_text(json.dumps(step_payload, ensure_ascii=False) + "\n", encoding="utf-8")
         return {"id": self.temp_id, "state": {"runState": "RUN_STATE_RUNNING"}}
 
     def get_conversation(self, conversation_id: str, *, timeout=5.0):
@@ -341,6 +342,59 @@ class TestModelClient(unittest.TestCase):
             self.assertEqual(bucket["attempts"], 1)
             self.assertEqual(bucket["completed"], 1)
             self.assertEqual(bucket["total_tokens"], 150)
+
+    def test_generate_title_legacy_retry_merges_executed_model_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            agy_home = Path(tmp) / "agy_home"
+            plugin_root = Path(__file__).resolve().parents[1]
+            fake_rpc = _FakeRPC(
+                agy_home,
+                [
+                    json.dumps({"action": "keep", "title": "New Chat", "reason": "unsure"}, ensure_ascii=False),
+                    json.dumps({"action": "rename", "title": "🧩 标题重试｜格式迁移", "reason": "ok"}, ensure_ascii=False),
+                ],
+                executed_model="gemini-3.5-flash-lite",
+            )
+            config = {"provider": "agy", "model": "flash_lite", "agy_mode": "rpc", "model_timeout_seconds": 15}
+            context = {
+                "current_title": "New Chat",
+                "project_hint": "",
+                "original_goal": "修复旧标题迁移",
+                "recent_turns": [{"id": "1", "messages": [{"role": "user", "text": "修复旧标题迁移"}]}],
+            }
+            with patch.dict(os.environ, {"AGY_TITLE_HOME": str(agy_home)}):
+                res, usage = model_client.generate_title(config, context, plugin_root, rpc_client=fake_rpc)
+
+            self.assertEqual(res["action"], "rename")
+            self.assertEqual(res["title"], "🧩 标题重试｜格式迁移")
+            self.assertEqual(len(fake_rpc.created), 2)
+            self.assertEqual(usage["total_tokens"], 1040)
+            self.assertEqual(usage["executed_model"], "gemini-3.5-flash-lite")
+
+    def test_merge_usage_handles_non_numeric_and_empty_values(self):
+        from usage_ledger import merge_usage
+
+        left = {"input_tokens": 100, "cached_input_tokens": 0, "executed_model": "m1", "flag": True}
+        right = {"input_tokens": 50, "cached_input_tokens": 0, "output_tokens": 10, "executed_model": "m2", "flag": False}
+        left_snap = dict(left)
+        right_snap = dict(right)
+
+        merged = merge_usage(left, right)
+        self.assertEqual(left, left_snap)
+        self.assertEqual(right, right_snap)
+        self.assertEqual(merged["input_tokens"], 150)
+        self.assertEqual(merged["cached_input_tokens"], 0)
+        self.assertEqual(merged["output_tokens"], 10)
+        self.assertEqual(merged["executed_model"], "m2")
+        self.assertIs(merged["flag"], False)
+
+        # 空左字典保留 0 值整数字段与 executed_model；右字典空串或 None 不覆盖已有非空值
+        from_empty = merge_usage({}, {"cached_input_tokens": 0, "total_tokens": 120, "executed_model": "gemini-3.5-flash-lite"})
+        self.assertEqual(from_empty, {"cached_input_tokens": 0, "total_tokens": 120, "executed_model": "gemini-3.5-flash-lite"})
+
+        kept_non_empty = merge_usage({"executed_model": "m1"}, {"executed_model": "", "extra": None})
+        self.assertEqual(kept_non_empty["executed_model"], "m1")
+        self.assertNotIn("extra", kept_non_empty)
 
 
 if __name__ == "__main__":

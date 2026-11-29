@@ -266,6 +266,97 @@ class TestTitleLogic(unittest.TestCase):
             self.assertEqual(res2["status"], "renamed")
             self.assertEqual(conv["name"], "🧩 支付回调｜重复发货修复")
 
+    def test_process_conversation_with_executed_model_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
+            other_cid = "e2183411-8fd5-4a8b-8691-22266b2efdbb"
+            config = dict(agy_title.DEFAULTS)
+            convs = {
+                cid: {
+                    "id": cid,
+                    "name": "Initial",
+                    "cwd": "/repo/app",
+                    "project_id": "proj-1",
+                    "turns": [{"id": "1", "messages": [{"role": "user", "text": "排查远程会话改名失败"}]}],
+                    "is_subagent": False,
+                },
+                other_cid: {
+                    "id": other_cid,
+                    "name": "🧩 远程会话｜排查",
+                    "cwd": "/repo/app",
+                    "project_id": "proj-1",
+                    "turns": [],
+                    "is_subagent": False,
+                },
+            }
+            backend = FakeBackend(convs)
+
+            res = agy_title.process_conversation(
+                backend,
+                lambda ctx: (
+                    {"action": "rename", "title": "🧩 远程会话｜异常排查", "reason": "ok"},
+                    {
+                        "input_tokens": 100,
+                        "cached_input_tokens": 0,
+                        "output_tokens": 20,
+                        "total_tokens": 120,
+                        "executed_model": "gemini-3.5-flash-lite",
+                    },
+                ),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res["status"], "renamed")
+            self.assertEqual(res["usage"]["total_tokens"], 120)
+            self.assertEqual(res["usage"]["executed_model"], "gemini-3.5-flash-lite")
+
+            # 冲突重试时数值累加且 executed_model 取最新非空值，不被拼接
+            convs[cid]["turns"].append({"id": "2", "messages": [{"role": "user", "text": "继续修复 usage 合并逻辑"}]})
+            attempts = []
+
+            def gen_conflict(ctx):
+                attempts.append(ctx)
+                if len(attempts) == 1:
+                    return (
+                        {"action": "rename", "title": "🧩 远程会话｜排查", "reason": "dup"},
+                        {"input_tokens": 80, "output_tokens": 15, "total_tokens": 95, "executed_model": "m1"},
+                    )
+                return (
+                    {"action": "rename", "title": "🧩 usage 合并｜逻辑修复", "reason": "distinct"},
+                    {"input_tokens": 90, "output_tokens": 25, "total_tokens": 115, "executed_model": "m2"},
+                )
+
+            res2 = agy_title.process_conversation(backend, gen_conflict, cid, root, config, apply=True)
+            self.assertEqual(res2["status"], "renamed")
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(res2["usage"]["input_tokens"], 170)
+            self.assertEqual(res2["usage"]["output_tokens"], 40)
+            self.assertEqual(res2["usage"]["total_tokens"], 210)
+            self.assertEqual(res2["usage"]["executed_model"], "m2")
+
+    def test_worker_exception_writes_error_audit_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = "ea900df3-921d-4557-807f-5f3f7df07640"
+            event_file = root / "hook-err.json"
+            event_file.write_text(json.dumps({"conversationId": cid}), encoding="utf-8")
+
+            with patch.object(agy_title, "run_conversation_action", side_effect=RuntimeError("boom")):
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    agy_title._handle_worker_command(root, dict(agy_title.DEFAULTS), str(event_file))
+
+            self.assertFalse(event_file.exists())
+            log_path = root / "logs" / f"{cid}.jsonl"
+            self.assertTrue(log_path.is_file())
+            rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["status"], "error")
+            self.assertEqual(rows[0]["error_type"], "RuntimeError")
+            self.assertEqual(rows[0]["error"], "boom")
+
 
 if __name__ == "__main__":
     unittest.main()
