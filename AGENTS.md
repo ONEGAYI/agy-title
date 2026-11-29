@@ -17,6 +17,7 @@ agy-title/
 │   ├── logo.svg                # 插件图标
 │   └── settings.html           # MCP App 设置面板（单文件内联 HTML UI）
 ├── docs/
+│   ├── images/                 # README 展示图、动图与矢量架构源图（不随 install 打入插件目录）
 │   └── 使用与边界.md           # 数据目录、状态机与边界说明
 ├── prompts/
 │   └── naming.md               # 独立命名模型提示词策略

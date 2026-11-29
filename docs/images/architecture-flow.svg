@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fefae0" />
+      <stop offset="55%" stop-color="#faedcd" />
+      <stop offset="100%" stop-color="#f3e5c3" />
+    </linearGradient>
+    <linearGradient id="heroCard" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e9edc9" />
+      <stop offset="100%" stop-color="#ccd5ae" />
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#2b241d" flood-opacity="0.10" />
+    </filter>
+    <marker id="arrowCaramel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d4a373" />
+    </marker>
+    <marker id="arrowSage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7a8b53" />
+    </marker>
+  </defs>
+
+  <style>
+    .title { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 38px; font-weight: 800; fill: #2b241d; }
+    .subtitle { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 20px; font-weight: 500; fill: #5c4f41; }
+    .sec-tag { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 16px; font-weight: 700; fill: #4a5530; }
+    .badge-num { font-family: "Cascadia Mono", Consolas, monospace; font-size: 16px; font-weight: 700; fill: #fefae0; }
+    .node-title { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 22px; font-weight: 800; fill: #2b241d; }
+    .node-desc { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 16px; font-weight: 500; fill: #5c4f41; }
+    .code-pill { font-family: "Cascadia Mono", Consolas, monospace; font-size: 15px; font-weight: 700; fill: #2b241d; }
+    .backend-h { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 21px; font-weight: 800; fill: #2b241d; }
+    .backend-p { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 15.5px; font-weight: 500; fill: #5c4f41; }
+    .pill-lbl { font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 14px; font-weight: 700; fill: #2b241d; }
+  </style>
+
+  <!-- 背景 -->
+  <rect width="1600" height="900" fill="url(#bgGrad)" />
+  <circle cx="1450" cy="110" r="220" fill="#e9edc9" opacity="0.45" />
+  <circle cx="140" cy="820" r="200" fill="#ccd5ae" opacity="0.32" />
+
+  <!-- 页眉 -->
+  <g transform="translate(72, 48)">
+    <rect x="0" y="0" width="168" height="36" rx="18" fill="#ccd5ae" stroke="#a6b37e" stroke-width="1.5" />
+    <text x="84" y="24" text-anchor="middle" class="sec-tag">核心架构与工作流</text>
+    <text x="0" y="82" class="title">agy-title 非阻塞自动命名与持久化闭环</text>
+    <text x="0" y="116" class="subtitle">对话结束即派生独立后台 Worker，不抢占输入焦点、不阻塞续聊，并通过本机 RPC 写回与锁定状态</text>
+  </g>
+
+  <!-- 上排 6 个工作流节点（每行 3 个，2 排主链路形成流畅 Z 字流） -->
+  <!-- 第 1 排 y=200 -->
+  <!-- Node 1: Stop Hook -->
+  <g transform="translate(72, 200)" filter="url(#cardShadow)">
+    <rect width="430" height="156" rx="22" fill="#fefae0" stroke="#d4a373" stroke-width="2.5" />
+    <rect x="24" y="22" width="38" height="32" rx="10" fill="#d4a373" />
+    <text x="43" y="44" text-anchor="middle" class="badge-num">01</text>
+    <text x="74" y="45" class="node-title">Stop Hook 轮末触发</text>
+    <text x="24" y="86" class="node-desc">Antigravity 回合结束时触发 Hook</text>
+    <text x="24" y="112" class="node-desc">主线程立即返回，对话续聊零阻塞</text>
+    <rect x="24" y="122" width="188" height="22" rx="8" fill="#faedcd" />
+    <text x="34" y="138" class="code-pill">hook: Stop (async)</text>
+  </g>
+
+  <line x1="510" y1="278" x2="574" y2="278" stroke="#d4a373" stroke-width="4" marker-end="url(#arrowCaramel)" />
+
+  <!-- Node 2: Spawn Worker -->
+  <g transform="translate(585, 200)" filter="url(#cardShadow)">
+    <rect width="430" height="156" rx="22" fill="#fefae0" stroke="#d4a373" stroke-width="2.5" />
+    <rect x="24" y="22" width="38" height="32" rx="10" fill="#d4a373" />
+    <text x="43" y="44" text-anchor="middle" class="badge-num">02</text>
+    <text x="74" y="45" class="node-title">派生独立后台 Worker</text>
+    <text x="24" y="86" class="node-desc">脱离终端静默运行，内置状态锁防并发</text>
+    <text x="24" y="112" class="node-desc">仅在内容变化且未锁定会话上继续</text>
+    <rect x="24" y="122" width="236" height="22" rx="8" fill="#faedcd" />
+    <text x="34" y="138" class="code-pill">detached worker (max=2)</text>
+  </g>
+
+  <line x1="1023" y1="278" x2="1087" y2="278" stroke="#d4a373" stroke-width="4" marker-end="url(#arrowCaramel)" />
+
+  <!-- Node 3: Recent Context -->
+  <g transform="translate(1098, 200)" filter="url(#cardShadow)">
+    <rect width="430" height="156" rx="22" fill="#fefae0" stroke="#d4a373" stroke-width="2.5" />
+    <rect x="24" y="22" width="38" height="32" rx="10" fill="#d4a373" />
+    <text x="43" y="44" text-anchor="middle" class="badge-num">03</text>
+    <text x="74" y="45" class="node-title">读取近期上下文</text>
+    <text x="24" y="86" class="node-desc">只读取最近 3–5 轮核心用户指令与回答</text>
+    <text x="24" y="112" class="node-desc">计算内容指纹，未变化则直接跳过调用</text>
+    <rect x="24" y="122" width="232" height="22" rx="8" fill="#faedcd" />
+    <text x="34" y="138" class="code-pill">recent_turns=5 · digest</text>
+  </g>
+
+  <!-- Z 字回折箭头 03 -> 04 -->
+  <path d="M 1313 364 L 1313 398 L 287 398 L 287 430" fill="none" stroke="#99a86b" stroke-width="3.5" stroke-dasharray="10 7" marker-end="url(#arrowSage)" />
+
+  <!-- 第 2 排 y=438 -->
+  <!-- Node 4: Model Inference -->
+  <g transform="translate(72, 438)" filter="url(#cardShadow)">
+    <rect width="430" height="156" rx="22" fill="#e9edc9" stroke="#99a86b" stroke-width="2.5" />
+    <rect x="24" y="22" width="38" height="32" rx="10" fill="#5c6b38" />
+    <text x="43" y="44" text-anchor="middle" class="badge-num">04</text>
+    <text x="74" y="45" class="node-title">轻量模型结构化命名</text>
+    <text x="24" y="86" class="node-desc">生成「类别 emoji + 对象｜目标」规范格式</text>
+    <text x="24" y="112" class="node-desc">独立统计 Token 与 executed_model</text>
+    <rect x="24" y="122" width="268" height="22" rx="8" fill="#fefae0" />
+    <text x="34" y="138" class="code-pill">🧩 支付回调｜幂等校验修复</text>
+  </g>
+
+  <line x1="510" y1="516" x2="574" y2="516" stroke="#99a86b" stroke-width="4" marker-end="url(#arrowSage)" />
+
+  <!-- Node 5: UpdateConversation RPC -->
+  <g transform="translate(585, 438)" filter="url(#cardShadow)">
+    <rect width="430" height="156" rx="22" fill="#e9edc9" stroke="#99a86b" stroke-width="2.5" />
+    <rect x="24" y="22" width="38" height="32" rx="10" fill="#5c6b38" />
+    <text x="43" y="44" text-anchor="middle" class="badge-num">05</text>
+    <text x="74" y="45" class="node-title">本机 RPC 实时写回</text>
+    <text x="24" y="86" class="node-desc">直连本机 Language Server HTTP/RPC 服务</text>
+    <text x="24" y="112" class="node-desc">非篡改数据库，侧边栏秒级同步刷新</text>
+    <rect x="24" y="122" width="248" height="22" rx="8" fill="#fefae0" />
+    <text x="34" y="138" class="code-pill">UpdateConversation RPC</text>
+  </g>
+
+  <line x1="1023" y1="516" x2="1087" y2="516" stroke="#99a86b" stroke-width="4" marker-end="url(#arrowSage)" />
+
+  <!-- Node 6: Persist & Lock -->
+  <g transform="translate(1098, 438)" filter="url(#cardShadow)">
+    <rect width="430" height="156" rx="22" fill="url(#heroCard)" stroke="#7a8b53" stroke-width="2.5" />
+    <rect x="24" y="22" width="38" height="32" rx="10" fill="#4a5530" />
+    <text x="43" y="44" text-anchor="middle" class="badge-num">06</text>
+    <text x="74" y="45" class="node-title">状态持久化与人工锁定</text>
+    <text x="24" y="86" class="node-desc">写回线程元信息并记录 last_seen_title</text>
+    <text x="24" y="112" class="node-desc">检测人工改名立即锁定，不再自动覆写</text>
+    <rect x="24" y="122" width="238" height="22" rx="8" fill="#fefae0" />
+    <text x="34" y="138" class="code-pill">locked=true · 零误覆盖</text>
+  </g>
+
+  <!-- 下排：三类模型后端 + 人工锁定保护 -->
+  <g transform="translate(72, 646)" filter="url(#cardShadow)">
+    <rect width="1456" height="202" rx="24" fill="#fefae0" stroke="#d4a373" stroke-width="2" />
+    <text x="30" y="40" class="backend-h">三类可切换模型后端（节点 04 可按需切换）</text>
+    <rect x="440" y="17" width="174" height="28" rx="14" fill="#e9edc9" />
+    <text x="527" y="36" text-anchor="middle" class="pill-lbl">支持图形面板分组直选</text>
+
+    <!-- Backend 1 -->
+    <g transform="translate(28, 62)">
+      <rect width="444" height="114" rx="16" fill="#e9edc9" stroke="#ccd5ae" stroke-width="2" />
+      <rect x="18" y="18" width="96" height="26" rx="13" fill="#ccd5ae" />
+      <text x="66" y="36" text-anchor="middle" class="pill-lbl">推荐免 Key</text>
+      <text x="126" y="38" class="backend-h">AGY 本机登录态</text>
+      <text x="18" y="68" class="backend-p">直连 Language Server（RPC）或 agy CLI</text>
+      <text x="18" y="94" class="backend-p">直接读取本机 27 档真实模型与配额进度条</text>
+    </g>
+
+    <!-- Backend 2 -->
+    <g transform="translate(506, 62)">
+      <rect width="444" height="114" rx="16" fill="#faedcd" stroke="#d4a373" stroke-width="1.8" />
+      <rect x="18" y="18" width="110" height="26" rx="13" fill="#e6c89c" />
+      <text x="73" y="36" text-anchor="middle" class="pill-lbl">本地代理/路由</text>
+      <text x="140" y="38" class="backend-h">OpenCode 后端</text>
+      <text x="18" y="68" class="backend-p">自动扫描配置与环境变量，校验模型可用性</text>
+      <text x="18" y="94" class="backend-p">适配自定义网关与多路路由协议</text>
+    </g>
+
+    <!-- Backend 3 -->
+    <g transform="translate(984, 62)">
+      <rect width="444" height="114" rx="16" fill="#faedcd" stroke="#d4a373" stroke-width="1.8" />
+      <rect x="18" y="18" width="106" height="26" rx="13" fill="#e6c89c" />
+      <text x="71" y="36" text-anchor="middle" class="pill-lbl">通用接口标准</text>
+      <text x="136" y="38" class="backend-h">直连 OpenAI 兼容 API</text>
+      <text x="18" y="68" class="backend-p">自定义 Base URL 与环境变量 Key（不落明文）</text>
+      <text x="18" y="94" class="backend-p">独立轻量模型并发跑批，失败平滑降级</text>
+    </g>
+  </g>
+</svg>
