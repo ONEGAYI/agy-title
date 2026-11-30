@@ -224,8 +224,6 @@
     width: 40px;
     height: 40px;
     flex-shrink: 0;
-    border-radius: 11px;
-    box-shadow: 0 3px 8px rgba(102, 74, 44, 0.16);
   }
   .brand-meta { min-width: 0; flex: 1; }
   .brand-title {
@@ -1455,15 +1453,21 @@
 <div class="shell">
   <header class="header">
     <div class="brand">
-      <!-- 契合 5 色暖色盘的插件 Logo -->
-      <svg class="brand-logo" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-        <rect width="128" height="128" rx="28" fill="#3B3026"/>
-        <rect x="14" y="22" width="100" height="84" rx="18" fill="#4D3E30" stroke="#D4A373" stroke-width="5"/>
-        <rect x="26" y="35" width="20" height="20" rx="6" fill="#CCD5AE"/>
-        <path d="M56 45H100" stroke="#FEFAE0" stroke-width="7.5" stroke-linecap="round"/>
-        <path d="M27 68H93" stroke="#E9EDC9" stroke-width="6.5" stroke-linecap="round"/>
-        <path d="M27 86H72" stroke="#FAEDCD" stroke-width="6.5" stroke-linecap="round"/>
-        <path d="M97 73L101 82L110 86L101 90L97 99L93 90L84 86L93 82L97 73Z" fill="#D4A373"/>
+      <!-- 插件 Logo：与 assets/logo.svg 保持一致 -->
+      <svg class="brand-logo" viewBox="-13.47 -115.67 269.34 269.34" aria-hidden="true">
+        <defs>
+          <mask id="brandStarKnockout" maskUnits="userSpaceOnUse" x="-13.47" y="-115.67" width="269.34" height="269.34">
+            <rect x="-13.47" y="-115.67" width="269.34" height="269.34" fill="#FFF"/>
+            <path d="M208.41 -46Q215.21 -18.8 242.41 -12Q215.21 -5.2 208.41 22Q201.61 -5.2 174.41 -12Q201.61 -18.8 208.41 -46Z" fill="#000" stroke="#000" stroke-width="10" stroke-linejoin="round"/>
+          </mask>
+        </defs>
+        <g mask="url(#brandStarKnockout)">
+          <path fill="#FFC15E" d="M35.47 6.43A11 11 0 0 1 45.47 0L66.91 0A3.5 3.5 0 0 1 70.41 3.5L70.41 80.5A3.5 3.5 0 0 1 66.91 84L17.12 84A11 11 0 0 1 7.12 68.43Z"/>
+          <path fill="#E8734A" d="M78.41 3.5A3.5 3.5 0 0 1 81.91 0L189.28 0A11 11 0 0 1 199.28 15.57L170.94 77.57A11 11 0 0 1 160.93 84L81.91 84A3.5 3.5 0 0 1 78.41 80.5Z"/>
+          <circle cx="50.88" cy="28.56" r="6" fill="#FFFFFF"/>
+          <rect x="93.41" y="23.56" width="38" height="10" rx="5" fill="#FFFFFF"/>
+        </g>
+        <path fill="#72BC80" d="M208.41 -46Q215.21 -18.8 242.41 -12Q215.21 -5.2 208.41 22Q201.61 -5.2 174.41 -12Q201.61 -18.8 208.41 -46Z"/>
       </svg>
       <div class="brand-meta">
         <div class="brand-title">
