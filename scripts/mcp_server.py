@@ -19,12 +19,14 @@ from agy_adapter import (  # noqa: E402
 )
 import agy_title  # noqa: E402
 from model_client import (  # noqa: E402
+    SecretOverride,
     generate_title,
     inspect_agy_models,
     inspect_backend_status,
     inspect_opencode_environment,
     probe_environment_keys,
 )
+from secret_store import describe_secrets  # noqa: E402
 from usage_ledger import usage_report, usage_scope  # noqa: E402
 
 ROOT = SCRIPTS_DIR.parent
@@ -38,7 +40,7 @@ SUPPORTED_PROTOCOLS = (
     "2025-03-26",
     "2024-11-05",
 )
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 
 
 def _default_test_context(draft_config: dict) -> dict:
@@ -85,21 +87,28 @@ def _redact_doctor(doc: dict) -> dict:
 
 def build_dashboard(root: Path) -> dict:
     config = agy_title.load_config(root)
+    safe_config = agy_title.redact_config_for_display(config)
     doc = agy_title.doctor(root, config)
     return {
         "version": SERVER_VERSION,
-        "config": config,
+        "config": safe_config,
         "defaults": agy_title.DEFAULTS,
         "doctor": _redact_doctor(doc),
         "agy_models": inspect_agy_models(),
-        "opencode_env": inspect_opencode_environment(config),
-        "env_keys": probe_environment_keys(config),
+        "opencode_env": inspect_opencode_environment(safe_config),
+        "env_keys": probe_environment_keys(safe_config),
+        "stored_secrets": describe_secrets(root),
         "usage": usage_report(root),
     }
 
 
-def validate_backend_readiness(draft_config: dict) -> dict:
-    status = inspect_backend_status(draft_config)
+def validate_backend_readiness(
+    draft_config: dict,
+    *,
+    data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
+) -> dict:
+    status = inspect_backend_status(draft_config, data_root=data_root, secret_override=secret_override)
     if not status.get("ready"):
         raise BackendError(status.get("error") or "命名模型后端未就绪")
     return status
@@ -218,7 +227,15 @@ class AgyTitleMcpServer:
                         },
                         "model": {"type": "string", "description": "模型名称或 provider/model"},
                         "base_url": {"type": ["string", "null"], "description": "自定义 API Base URL"},
-                        "api_key_env": {"type": ["string", "null"], "description": "API Key 环境变量名"},
+                        "api_key": {
+                            "type": ["string", "null"],
+                            "description": "直接保存的 API Key（持久化时自动加密存入本地 secrets.json，不存明文）",
+                        },
+                        "clear_api_key": {
+                            "type": "boolean",
+                            "description": "是否清除当前后端已加密保存的 API Key",
+                        },
+                        "api_key_env": {"type": ["string", "null"], "description": "API Key 环境变量名（可选，勿填明文密钥）"},
                         "agy_mode": {"type": "string", "enum": ["auto", "rpc", "cli"]},
                         "agy_bin": {"type": ["string", "null"], "description": "显式指定 agy CLI 路径"},
                         "opencode_wire_api": {
@@ -309,7 +326,15 @@ class AgyTitleMcpServer:
                 }
 
             if name == "update_title_settings":
-                updated = agy_title.update_config(self.root, args)
+                api_key = args.get("api_key") if isinstance(args.get("api_key"), str) else None
+                clear_api_key = bool(args.get("clear_api_key"))
+                clean_args = {k: v for k, v in args.items() if k not in ("api_key", "clear_api_key")}
+                updated = agy_title.update_config(
+                    self.root,
+                    clean_args,
+                    api_key=api_key,
+                    clear_api_key=clear_api_key,
+                )
                 dashboard = build_dashboard(self.root)
                 return {
                     "content": [
@@ -331,7 +356,16 @@ class AgyTitleMcpServer:
             if name == "app_save_config":
                 patch = args.get("patch") if isinstance(args.get("patch"), dict) else {}
                 reset_defaults = bool(args.get("reset_defaults"))
-                agy_title.update_config(self.root, patch, reset_defaults=reset_defaults)
+                api_key = patch.get("api_key") if isinstance(patch.get("api_key"), str) else None
+                clear_api_key = bool(patch.get("clear_api_key"))
+                clean_patch = {k: v for k, v in patch.items() if k not in ("api_key", "clear_api_key")}
+                agy_title.update_config(
+                    self.root,
+                    clean_patch,
+                    reset_defaults=reset_defaults,
+                    api_key=api_key,
+                    clear_api_key=clear_api_key,
+                )
                 dashboard = build_dashboard(self.root)
                 return {
                     "content": [{"type": "text", "text": "配置已保存"}],
@@ -341,45 +375,77 @@ class AgyTitleMcpServer:
             if name == "app_test_model":
                 current = agy_title.load_config(self.root)
                 draft = args.get("draft_config") if isinstance(args.get("draft_config"), dict) else {}
-                merged = agy_title.validate_config({**current, **draft})
-                readiness = validate_backend_readiness(merged)
-                if not args.get("run_sample"):
-                    return {
-                        "content": [{"type": "text", "text": readiness["detail"]}],
-                        "structuredContent": {"ok": True, "mode": "check", "readiness": readiness},
-                    }
-                started = time.monotonic()
-                rpc_client = None
-                if merged.get("provider") == "agy":
-                    rpc_client = LanguageServerClient.discover(resolve_antigravity_home())
-                with usage_scope(self.root, "settings_test", "settings-panel"):
-                    candidate, usage = generate_title(
-                        merged,
-                        _default_test_context(merged),
-                        self.plugin_root,
-                        rpc_client=rpc_client,
+                transient_api_key = str(draft.get("api_key") or "").strip()
+                clear_api_key = bool(draft.get("clear_api_key"))
+                clean_draft = {k: v for k, v in draft.items() if k not in ("api_key", "clear_api_key")}
+                fresh_env_keys = probe_environment_keys(agy_title.redact_config_for_display(current))
+                fresh_secrets = describe_secrets(self.root)
+                try:
+                    merged = agy_title.validate_config({**current, **clean_draft})
+                    fresh_env_keys = probe_environment_keys(merged)
+                    override = (
+                        SecretOverride(api_key=transient_api_key, ignore_stored=clear_api_key and not transient_api_key)
+                        if (transient_api_key or clear_api_key)
+                        else None
                     )
-                candidate = agy_title.validate_candidate(candidate, "New Conversation")
-                elapsed_ms = int((time.monotonic() - started) * 1000)
-                executed_model = str((usage or {}).get("executed_model") or "")
-                exec_note = f" [实际执行模型: {executed_model}]" if executed_model else ""
-                return {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": f"模型试跑成功（{elapsed_ms} ms）{exec_note}：{candidate.get('title') or candidate.get('action')}",
+                    readiness = validate_backend_readiness(merged, data_root=self.root, secret_override=override)
+                    if not args.get("run_sample"):
+                        return {
+                            "content": [{"type": "text", "text": readiness["detail"]}],
+                            "structuredContent": {
+                                "ok": True,
+                                "mode": "check",
+                                "readiness": readiness,
+                                "env_keys": fresh_env_keys,
+                                "stored_secrets": fresh_secrets,
+                            },
                         }
-                    ],
-                    "structuredContent": {
-                        "ok": True,
-                        "mode": "sample",
-                        "readiness": readiness,
-                        "candidate": candidate,
-                        "usage": usage,
-                        "executed_model": executed_model,
-                        "elapsed_ms": elapsed_ms,
-                    },
-                }
+                    started = time.monotonic()
+                    rpc_client = None
+                    if merged.get("provider") == "agy":
+                        rpc_client = LanguageServerClient.discover(resolve_antigravity_home())
+                    with usage_scope(self.root, "settings_test", "settings-panel"):
+                        candidate, usage = generate_title(
+                            merged,
+                            _default_test_context(merged),
+                            self.plugin_root,
+                            rpc_client=rpc_client,
+                            secret_override=override,
+                        )
+                    candidate = agy_title.validate_candidate(candidate, "New Conversation")
+                    elapsed_ms = int((time.monotonic() - started) * 1000)
+                    executed_model = str((usage or {}).get("executed_model") or "")
+                    exec_note = f" [实际执行模型: {executed_model}]" if executed_model else ""
+                    return {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"模型试跑成功（{elapsed_ms} ms）{exec_note}：{candidate.get('title') or candidate.get('action')}",
+                            }
+                        ],
+                        "structuredContent": {
+                            "ok": True,
+                            "mode": "sample",
+                            "readiness": readiness,
+                            "candidate": candidate,
+                            "usage": usage,
+                            "executed_model": executed_model,
+                            "elapsed_ms": elapsed_ms,
+                            "env_keys": fresh_env_keys,
+                            "stored_secrets": fresh_secrets,
+                        },
+                    }
+                except Exception as exc:
+                    return {
+                        "isError": True,
+                        "content": [{"type": "text", "text": str(exc)}],
+                        "structuredContent": {
+                            "ok": False,
+                            "error": str(exc),
+                            "env_keys": fresh_env_keys,
+                            "stored_secrets": fresh_secrets,
+                        },
+                    }
 
             raise ValueError(f"未知工具: {name}")
         except Exception as exc:

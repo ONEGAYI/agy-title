@@ -32,7 +32,9 @@ from model_client import (
     inspect_agy_models,
     inspect_backend_status,
     inspect_opencode_environment,
+    validate_api_key_env_name,
 )
+from secret_store import delete_secret, describe_secrets, set_secret
 from usage_ledger import merge_usage, usage_report, usage_scope
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,7 +94,8 @@ def atomic_json(path: Path, value: dict) -> None:
 
 
 def validate_config(raw: dict) -> dict:
-    config = DEFAULTS | raw
+    # 仅接受 DEFAULTS 白名单键，彻底剥离任何未知或历史遗留敏感字段
+    config = {k: raw.get(k, default_val) for k, default_val in DEFAULTS.items()}
     if not isinstance(config["enabled"], bool):
         raise ValueError("enabled 必须是布尔值")
     if config["provider"] not in VALID_PROVIDERS:
@@ -119,16 +122,42 @@ def validate_config(raw: dict) -> dict:
     return config
 
 
+def redact_config_for_display(config: dict) -> dict:
+    """脱敏对外展示配置：若历史 config.json 中 api_key_env 疑似误填明文密钥，隐藏为 None 防止回传前端或终端。"""
+    redacted = {k: config.get(k, default_val) for k, default_val in DEFAULTS.items()}
+    env_name = redacted.get("api_key_env")
+    if env_name:
+        try:
+            validate_api_key_env_name(env_name)
+        except ValueError:
+            redacted["api_key_env"] = None
+    return redacted
+
+
 def load_config(root: Path) -> dict:
     return validate_config(read_json(root / "config.json"))
 
 
-def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> dict:
-    """校验并原子更新 config.json，供 CLI 与 MCP App 设置面板共用。"""
+def update_config(
+    root: Path,
+    patch: dict,
+    *,
+    reset_defaults: bool = False,
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+) -> dict:
+    """校验并原子更新 config.json；密钥明文仅通过显式参数加密写入 secrets.json，绝不写入 config.json。"""
     config_path = root / "config.json"
-    current = load_config(root)
-    stored = {} if reset_defaults else read_json(config_path)
-    next_raw = dict(stored)
+    if reset_defaults:
+        current = dict(DEFAULTS)
+        stored: dict = {}
+    else:
+        try:
+            current = load_config(root)
+        except Exception:
+            current = dict(DEFAULTS)
+        stored = read_json(config_path)
+    next_raw = {k: v for k, v in stored.items() if k in DEFAULTS}
 
     if "provider" in patch and patch["provider"]:
         new_provider = str(patch["provider"]).strip()
@@ -176,7 +205,18 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
         else:
             next_raw[key] = val
 
+    if next_raw.get("api_key_env"):
+        next_raw["api_key_env"] = validate_api_key_env_name(next_raw["api_key_env"])
+
     validated = validate_config(next_raw)
+
+    target_provider = validated["provider"]
+    raw_secret = str(api_key or "").strip() if api_key is not None else ""
+    if clear_api_key and target_provider != "agy":
+        delete_secret(root, target_provider)
+    if raw_secret and target_provider != "agy":
+        set_secret(root, target_provider, raw_secret)
+
     atomic_json(config_path, next_raw)
     return validated
 
@@ -833,13 +873,14 @@ def doctor(root: Path, config: dict, conversation_id: str | None = None) -> dict
         "agy_home": str(agy_home),
         "db_exists": db_path.is_file(),
         "data_dir": str(root),
-        "config": config,
+        "config": redact_config_for_display(config),
         "rpc_server": (
             {"status": "connected", "address": rpc.address, "source": rpc.source}
             if rpc is not None
             else {"status": "not_found"}
         ),
-        "model_backend": inspect_backend_status(config, agy_home=agy_home, rpc_client=rpc),
+        "model_backend": inspect_backend_status(config, agy_home=agy_home, rpc_client=rpc, data_root=root),
+        "stored_secrets": describe_secrets(root),
     }
 
     plugin_dir = Path.home() / ".gemini" / "config" / "plugins" / "agy-title"
@@ -1074,7 +1115,18 @@ def main() -> int:
             return 0
         if args.command == "status":
             threads = list((root / "threads").glob("*.json")) if (root / "threads").is_dir() else []
-            print(json.dumps({"config": config, "data_dir": str(root), "tracked_conversations": len(threads)}, ensure_ascii=False, indent=2))
+            print(
+                json.dumps(
+                    {
+                        "config": redact_config_for_display(config),
+                        "data_dir": str(root),
+                        "tracked_conversations": len(threads),
+                        "stored_secrets": describe_secrets(root),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
             return 0
         if args.command == "models":
             print(

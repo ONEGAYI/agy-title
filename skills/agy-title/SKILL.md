@@ -13,8 +13,8 @@ description: 管理和控制 Antigravity 会话自动命名（agy-title）。当
 
 `agy-title` 内置官方原生 **MCP App** 设置面板，用户也可在左侧边栏 **Plugins > AGY Title** 或右上角侧边栏 **`+` 菜单 > AGY Title** 手动打开；对话中当用户要求打开设置、切换或调整 `model` 时，优先调用 MCP 工具：
 
-- `open_settings`（可传入 `section: "model" | "usage"`）：打开设置面板并展示模型与诊断配置界面
-- `get_title_settings` / `update_title_settings`：读取或直接通过工具参数更新当前 `provider` / `model` / `enabled` 等配置
+- `open_settings`（可传入 `section: "model" | "usage"`）：打开设置面板并展示模型与诊断配置界面；支持在面板直接输入 API Key 加密保存至本地 `secrets.json`（不向 `config.json` 存明文）
+- `get_title_settings` / `update_title_settings`：读取或直接通过工具参数更新当前 `provider` / `model` / `enabled` 等配置（亦支持 `api_key` 加密保存与 `clear_api_key` 清除）
 
 ### 2. CLI 与快捷控制
 
