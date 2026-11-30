@@ -31,6 +31,18 @@ def usage_scope(root: Path, purpose: str, conversation_id: str | None = None):
         _ACTIVE_SCOPE.reset(token)
 
 
+def current_conversation_id() -> str:
+    """只读返回当前活跃 usage_scope 中的会话 ID（无活跃作用域时返回空串）。"""
+    scope = _ACTIVE_SCOPE.get()
+    return scope.conversation_id if scope is not None else ""
+
+
+def current_data_root() -> Path | None:
+    """只读返回当前活跃 usage_scope 绑定的数据目录（无活跃作用域时返回 None）。"""
+    scope = _ACTIVE_SCOPE.get()
+    return scope.root if scope is not None else None
+
+
 class AttemptRecorder:
     def __init__(self, root: Path, purpose: str, conversation_id: str, model: str, provider: str):
         self.root = root

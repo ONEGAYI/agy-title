@@ -48,6 +48,8 @@ class TestMcpServerAndPanel(unittest.TestCase):
             self.assertIn("ui/notifications/initialized", html)
             self.assertIn("ui/notifications/host-context-changed", html)
             self.assertIn("ocHeadersInput", html)
+            self.assertIn("ocApiKeyInput", html)
+            self.assertIn("directApiKeyInput", html)
             self.assertIn("agyModelSelect", html)
             self.assertIn("agyModelSearch", html)
             self.assertIn("agyPickerTrigger", html)
@@ -164,6 +166,78 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 reset_resp = server.call_tool("app_save_config", {"reset_defaults": True})
                 self.assertEqual(reset_resp["structuredContent"]["config"]["provider"], "agy")
                 self.assertEqual(reset_resp["structuredContent"]["config"]["model"], "flash_lite")
+
+                # 1) 直接保存明文 API Key：应加密落盘到 secrets.json，config.json 与所有返回体绝不含明文与密文
+                raw_go_key = "oc_sk_303208f7145f_mcp_secret_CiRN"
+                save_secret_resp = server.call_tool(
+                    "app_save_config",
+                    {
+                        "patch": {
+                            "provider": "opencode",
+                            "model": "opencode-go/deepseek-v4.1-flash",
+                            "opencode_wire_api": "chat_completions",
+                            "api_key": raw_go_key,
+                        }
+                    },
+                )
+                self.assertFalse(save_secret_resp.get("isError"))
+                sc_secret = save_secret_resp["structuredContent"]
+                self.assertTrue(sc_secret["stored_secrets"]["opencode"]["configured"])
+                self.assertEqual(sc_secret["stored_secrets"]["opencode"]["hint"], "oc_s••••CiRN")
+                self.assertNotIn(raw_go_key, json.dumps(save_secret_resp, ensure_ascii=False))
+                self.assertNotIn("enc:", json.dumps(save_secret_resp, ensure_ascii=False))
+
+                cfg_disk = (root / "config.json").read_text(encoding="utf-8")
+                self.assertNotIn(raw_go_key, cfg_disk)
+                self.assertNotIn("api_key\":", cfg_disk)
+                secrets_disk = (root / "secrets.json").read_text(encoding="utf-8")
+                self.assertNotIn(raw_go_key, secrets_disk)
+
+                # 2) 使用已加密保存的密钥执行 readiness 校验应直接通过，且不泄露密钥
+                ready_resp = server.call_tool(
+                    "app_test_model",
+                    {
+                        "draft_config": {
+                            "provider": "opencode",
+                            "model": "opencode-go/deepseek-v4.1-flash",
+                        },
+                        "run_sample": False,
+                    },
+                )
+                self.assertFalse(ready_resp.get("isError"))
+                self.assertTrue(ready_resp["structuredContent"]["ok"])
+                self.assertNotIn(raw_go_key, json.dumps(ready_resp, ensure_ascii=False))
+
+                # 3) 清除密钥后不再处于已保存状态
+                clear_resp = server.call_tool(
+                    "app_save_config",
+                    {
+                        "patch": {
+                            "provider": "opencode",
+                            "model": "opencode-go/deepseek-v4.1-flash",
+                            "clear_api_key": True,
+                        }
+                    },
+                )
+                self.assertFalse(clear_resp.get("isError"))
+                self.assertFalse(clear_resp["structuredContent"]["stored_secrets"]["opencode"]["configured"])
+
+                # 4) 往 api_key_env 误填明文 API Key 必须被拦截且不写入 config.json
+                bad_save = server.call_tool(
+                    "app_save_config",
+                    {
+                        "patch": {
+                            "provider": "opencode",
+                            "model": "opencode-go/deepseek-v4-flash",
+                            "api_key_env": "oc_sk_3abcdef1234567890jiCEWPsQ5CiRN",
+                        }
+                    },
+                )
+                self.assertTrue(bad_save.get("isError"))
+                self.assertIn("环境变量名", bad_save["structuredContent"]["error"])
+                dash = server.call_tool("app_get_dashboard", {})["structuredContent"]
+                self.assertIn("OPENCODE_API_KEY", dash["env_keys"])
+                self.assertNotIn("oc_sk_", json.dumps(dash["config"], ensure_ascii=False))
 
     def test_app_test_model_sample_and_auto_fallback_readiness(self):
         with tempfile.TemporaryDirectory() as tmp:

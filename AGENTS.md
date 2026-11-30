@@ -27,6 +27,7 @@ agy-title/
 │   ├── file_lock.py            # 跨平台非阻塞文件锁
 │   ├── mcp_server.py           # 纯标准库 stdio MCP Server（提供设置面板与控制工具）
 │   ├── model_client.py         # 三类模型客户端与本机环境探测
+│   ├── secret_store.py         # 纯标准库加密密钥存储（Windows DPAPI / 跨平台 Encrypt-then-MAC）
 │   └── usage_ledger.py         # 按日用量与处理结果账本
 ├── skills/
 │   └── agy-title/
@@ -35,6 +36,7 @@ agy-title/
     ├── test_agy_adapter.py     # 适配器、LS 发现、RPC 改名与 Transcript 测试
     ├── test_mcp_server.py      # MCP App stdio 服务、设置面板工具与 HTML CSP 测试
     ├── test_model_client.py    # 三类模型后端与用量账本测试
+    ├── test_secret_store.py    # 加密密钥持久化、篡改检测与脱敏测试
     └── test_title.py           # 命名校验、竞态重算、防递归与锁定逻辑测试
 ```
 

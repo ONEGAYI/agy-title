@@ -45,8 +45,8 @@ AI 对话越聊越多，侧边栏很快就会堆满「继续修改」「确认�
    - 改名通过 `product.v1.ConversationService/UpdateConversation` 更新 `annotations.title`，侧边栏**即时刷新**且同步持久化至 `annotations/*.pbtxt` 与 `conversation_summaries.db`，不会被宿主内存回写覆盖。
    - 首轮尚无基线期间，若宿主自带异步摘要器刚好抢先填充普通标题，插件会自动重算一次而不丢失首轮命名；建立基线后检测到用户在 UI 手动改名则自动锁定（`manual_title`）。
 3. **三类独立命名模型后端**（`provider`）：
-   - `opencode`（**推荐 · OpenCode 请求体/请求头直连**）：纯无状态 HTTP 请求，不注入任何宿主或全局规则上下文；按 OpenCode（`User-Agent: opencode/<version>` 及自定义头）请求规范直连中转站或模型网关；支持自动读取本机 `~/.config/opencode/opencode.json(c)` 中的 `small_model`、`provider` 配置、`{env:VAR}` 与 `auth.json`，兼容 `chat_completions`（`@ai-sdk/openai-compatible`）、`responses`（`@ai-sdk/openai`）、`anthropic`（`@ai-sdk/anthropic`）与 `google`（`@ai-sdk/google`）四种请求体格式。
-   - `gemini` / `openai_compat`（**推荐 · 直连标准 API**）：纯标准库 HTTP 直连 Google Gemini API 或任意 OpenAI 兼容端点（DeepSeek / OpenAI / 中转站 / Ollama 等），仅传输命名规则与最近轮次摘要（约 1.5k～3k tokens），不占 Antigravity 配额。
+   - `opencode`（**推荐 · OpenCode 请求体/请求头直连**）：纯无状态 HTTP 请求，不注入任何宿主或全局规则上下文；按 OpenCode 请求规范自动附带 `User-Agent: opencode/<version>`、按会话稳定的 `x-opencode-session`、`x-opencode-request`、`x-opencode-client` 与 `x-opencode-project` 等协议头，内置 `opencode-go` / `opencode` 端点预设；支持在设置面板直接输入 API Key 加密持久化（Windows DPAPI / 跨平台 Encrypt-then-MAC），也兼容自动读取本机 `~/.config/opencode/opencode.json(c)` 中的 `small_model`、`provider` 配置、`{env:VAR}` 与 `auth.json`，兼容 `chat_completions`（`@ai-sdk/openai-compatible`）、`responses`（`@ai-sdk/openai`）、`anthropic`（`@ai-sdk/anthropic`）与 `google`（`@ai-sdk/google`）四种请求体格式。
+   - `gemini` / `openai_compat`（**推荐 · 直连标准 API**）：纯标准库 HTTP 直连 Google Gemini API 或任意 OpenAI 兼容端点（DeepSeek / OpenAI / 中转站 / Ollama 等），同样支持加密保存 API Key 或通过环境变量读取，仅传输命名规则与最近轮次摘要（约 1.5k～3k tokens），不占 Antigravity 配额。
    - `agy`（**零配置兜底 · 注意上下文高消耗**）：免外部 API Key，通过 `ConversationService` 创建带防递归标签（`agy-title-worker`）的临时会话调用 Antigravity 模型并在 `finally` 中 `DeleteConversation` 删除；**但宿主会按标准全局会话注入系统提示、工具/技能索引及全局 `AGENTS.md`，单次输入通常达 1.5 万～2.5 万+ tokens 且占用 AGY 额度**，仅建议体验尝鲜或无外部 Key 时临时使用。支持通过 `GetUserStatus` 实时列出本机真实可用模型，兼容内置 `flash_lite`（实测路由至 `gemini-3.5-flash-lite`），也可切换 `--agy-mode cli`。
 
 ## 快速安装与使用

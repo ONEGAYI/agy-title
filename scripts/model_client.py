@@ -1,10 +1,12 @@
 """三类独立命名模型客户端：AGY 内置模型（RPC 临时会话 / CLI）、OpenCode 请求体直连、Gemini / OpenAI 兼容 API。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -23,7 +25,8 @@ from agy_adapter import (
     resolve_antigravity_home,
     resolve_transcript_path,
 )
-from usage_ledger import begin_attempt, merge_usage
+from secret_store import SecretStoreError, get_secret
+from usage_ledger import begin_attempt, current_conversation_id, current_data_root, merge_usage
 
 SCHEMA = {
     "type": "object",
@@ -47,6 +50,16 @@ GEMINI_SCHEMA = {
 }
 
 _OPENCODE_PROVIDER_DEFAULTS: dict[str, dict] = {
+    "opencode-go": {
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "wire_api": "chat_completions",
+        "api_key_env": "OPENCODE_API_KEY",
+    },
+    "opencode": {
+        "base_url": "https://opencode.ai/zen/v1",
+        "wire_api": "chat_completions",
+        "api_key_env": "OPENCODE_API_KEY",
+    },
     "deepseek": {
         "base_url": "https://api.deepseek.com",
         "wire_api": "chat_completions",
@@ -100,6 +113,141 @@ _NPM_TO_WIRE_API = {
     "@ai-sdk/anthropic": "anthropic",
     "@ai-sdk/google": "google",
 }
+
+_BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SECRET_LIKE_PREFIXES = (
+    "oc_sk_",
+    "oc-",
+    "sk-",
+    "sk_",
+    "aiza",
+    "gsk_",
+    "xai-",
+    "ghp_",
+    "github_pat_",
+    "bearer ",
+)
+_NON_RETRYABLE_400_MARKERS = (
+    "missingsessionid",
+    "invalid_api_key",
+    "authentication",
+    "unauthorized",
+    "model_not_found",
+    "insufficient_quota",
+    "permission_denied",
+)
+
+
+def _read_windows_registry_env(name: str) -> str:
+    """在 Windows 下兜底实时读取注册表中的用户/系统环境变量，避免修改后必须重启 IDE。"""
+    if sys.platform != "win32" or not name:
+        return ""
+    try:
+        import winreg
+    except ImportError:
+        return ""
+    targets = (
+        (winreg.HKEY_CURRENT_USER, r"Environment"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+    )
+    for hive, subkey in targets:
+        try:
+            with winreg.OpenKey(hive, subkey) as key:
+                val, reg_type = winreg.QueryValueEx(key, name)
+        except OSError:
+            continue
+        if not isinstance(val, str):
+            continue
+        text = os.path.expandvars(val) if reg_type == winreg.REG_EXPAND_SZ else val
+        text = text.strip()
+        if text:
+            return text
+    return ""
+
+
+def _get_env_value(name: str) -> str:
+    if not name:
+        return ""
+    if name in os.environ:
+        return os.environ.get(name, "").strip()
+    return _read_windows_registry_env(name)
+
+
+def validate_api_key_env_name(raw: str | None) -> str:
+    """校验 api_key_env 是否为合法环境变量名，防止把 API Key 明文误写入该字段。"""
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if val in os.environ:
+        return val
+    lower = val.lower()
+    if any(lower.startswith(prefix) for prefix in _SECRET_LIKE_PREFIXES) or not _ENV_NAME_RE.fullmatch(val):
+        raise ValueError(
+            "api_key_env 只能填写环境变量名（如 OPENCODE_API_KEY），不能填写 API Key 明文；"
+            "如需直接填写密钥，请使用加密 API Key 输入框"
+        )
+    return val
+
+
+def _resolve_data_root(data_root: Path | None = None) -> Path:
+    if data_root is not None:
+        return Path(data_root)
+    active = current_data_root()
+    if active is not None:
+        return active
+    override = os.environ.get("AGY_TITLE_DATA", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return resolve_antigravity_home() / "agy-title"
+
+
+def _load_direct_or_stored_key(provider: str, config: dict, data_root: Path | None = None) -> tuple[str, str]:
+    """按优先级获取直填草稿密钥或本地加密持久化密钥，返回 (明文密钥, 来源标签)。"""
+    transient = str(config.get("api_key") or "").strip()
+    if transient:
+        return transient, "draft"
+    if config.get("_ignore_stored_secret"):
+        return "", ""
+    try:
+        stored = get_secret(_resolve_data_root(data_root), provider)
+    except SecretStoreError as exc:
+        raise BackendError(str(exc)) from exc
+    if stored:
+        return stored, "encrypted_store"
+    return "", ""
+
+
+def _make_opencode_id(prefix: str, seed: str | None = None) -> str:
+    """生成符合 OpenCode 协议规范的资源 ID（<prefix>_<12hex><14base62>）。"""
+    if seed:
+        digest = hashlib.sha256(f"agy-title:opencode:{prefix}:{seed}".encode("utf-8")).digest()
+        hex_part = digest[:6].hex()
+        b62_part = "".join(_BASE62[b % 62] for b in digest[6:20])
+        return f"{prefix}_{hex_part}{b62_part}"
+    ts_hex = f"{int(time.time() * 1000):012x}"[-12:]
+    rand_bytes = secrets.token_bytes(14)
+    b62_part = "".join(_BASE62[b % 62] for b in rand_bytes)
+    return f"{prefix}_{ts_hex}{b62_part}"
+
+
+def _make_opencode_project_id(project_hint: str | None) -> str:
+    hint = str(project_hint or "").strip()
+    if not hint:
+        return "global"
+    return hashlib.sha256(f"agy-title:opencode-project:{hint}".encode("utf-8")).hexdigest()[:40]
+
+
+def _set_header_ci(headers: dict[str, str], key: str, value: str) -> None:
+    target = key.lower()
+    for existing in [k for k in headers if k.lower() == target]:
+        del headers[existing]
+    headers[key] = value
+
+
+def _is_non_retryable_400(msg: str) -> bool:
+    lower = msg.lower()
+    return any(marker in lower for marker in _NON_RETRYABLE_400_MARKERS)
 
 
 def _strip_jsonc(raw: str) -> str:
@@ -168,7 +316,7 @@ def _resolve_secret_value(raw_value: str | None) -> str:
     val = str(raw_value).strip()
     m = re.fullmatch(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", val)
     if m:
-        return os.environ.get(m.group(1), "").strip()
+        return _get_env_value(m.group(1))
     return val
 
 
@@ -204,11 +352,19 @@ def _load_opencode_auth(provider_id: str) -> str:
         auth_data = json.loads(auth_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ""
-    entry = auth_data.get(provider_id) if isinstance(auth_data, dict) else None
-    if isinstance(entry, dict):
-        return str(entry.get("key") or entry.get("token") or entry.get("access") or "").strip()
-    if isinstance(entry, str):
-        return entry.strip()
+    if not isinstance(auth_data, dict):
+        return ""
+    lookup_ids = [provider_id]
+    if provider_id.lower() == "opencode-go":
+        lookup_ids.append("opencode")
+    for pid in lookup_ids:
+        entry = auth_data.get(pid)
+        if isinstance(entry, dict):
+            token = str(entry.get("key") or entry.get("token") or entry.get("access") or "").strip()
+            if token:
+                return token
+        elif isinstance(entry, str) and entry.strip():
+            return entry.strip()
     return ""
 
 
@@ -257,13 +413,34 @@ def _parse_provider_entry(provider_id: str, raw_cfg: dict | None) -> dict:
     }
 
 
-def _find_opencode_api_key(provider_id: str, p_cfg: dict, p_opts: dict, config: dict) -> tuple[str, list[str]]:
-    """按优先级解析 OpenCode API Key，同时返回候选环境变量名清单。"""
+def _find_opencode_api_key(
+    provider_id: str,
+    p_cfg: dict,
+    p_opts: dict,
+    config: dict,
+    *,
+    data_root: Path | None = None,
+    strict_explicit_env: bool = False,
+) -> tuple[str, list[str], str]:
+    """按优先级解析 OpenCode API Key，同时返回候选环境变量名清单与密钥来源。"""
     defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
     env_candidates: list[str] = []
-    explicit_env = (config.get("api_key_env") or "").strip()
-    if explicit_env:
-        env_candidates.append(explicit_env)
+    raw_explicit_env = (config.get("api_key_env") or "").strip()
+    explicit_env = ""
+    if raw_explicit_env:
+        if strict_explicit_env:
+            try:
+                explicit_env = validate_api_key_env_name(raw_explicit_env)
+            except ValueError as exc:
+                raise BackendError(str(exc)) from exc
+            env_candidates.append(explicit_env)
+        else:
+            try:
+                explicit_env = validate_api_key_env_name(raw_explicit_env)
+                env_candidates.append(explicit_env)
+            except ValueError:
+                explicit_env = ""
+
     raw_inline = str(p_opts.get("apiKey") or "").strip()
     inline_env = re.fullmatch(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", raw_inline)
     if inline_env and inline_env.group(1) not in env_candidates:
@@ -276,17 +453,32 @@ def _find_opencode_api_key(provider_id: str, p_cfg: dict, p_opts: dict, config: 
     if defaults.get("api_key_env") and defaults["api_key_env"] not in env_candidates:
         env_candidates.append(defaults["api_key_env"])
 
-    api_key = os.environ.get(explicit_env, "").strip() if explicit_env else ""
-    if not api_key:
-        api_key = _resolve_secret_value(raw_inline)
-    if not api_key:
-        for env_name in env_candidates:
-            api_key = os.environ.get(env_name, "").strip()
-            if api_key:
-                break
-    if not api_key:
-        api_key = _load_opencode_auth(provider_id)
-    return api_key, env_candidates
+    if strict_explicit_env:
+        stored_key, source = _load_direct_or_stored_key("opencode", config, data_root=data_root)
+        if stored_key:
+            return stored_key, env_candidates, source
+
+    if explicit_env:
+        api_key = _get_env_value(explicit_env)
+        if api_key:
+            return api_key, env_candidates, f"env:{explicit_env}"
+        if strict_explicit_env:
+            raise BackendError(
+                f"已指定覆写环境变量 {explicit_env}，但未检测到其值；"
+                "请直接在设置面板的 API Key 输入框中加密保存密钥，或设置该环境变量后重试"
+            )
+
+    api_key = _resolve_secret_value(raw_inline)
+    if api_key:
+        return api_key, env_candidates, "opencode_config"
+    for env_name in env_candidates:
+        api_key = _get_env_value(env_name)
+        if api_key:
+            return api_key, env_candidates, f"env:{env_name}"
+    api_key = _load_opencode_auth(provider_id)
+    if api_key:
+        return api_key, env_candidates, "opencode_auth"
+    return "", env_candidates, ""
 
 
 def inspect_opencode_environment(config: dict) -> dict:
@@ -312,7 +504,13 @@ def inspect_opencode_environment(config: dict) -> dict:
                 full = f"{pid}/{mid}"
                 if full not in suggested_models:
                     suggested_models.append(full)
-            api_key, env_candidates = _find_opencode_api_key(str(pid), parsed["p_cfg"], parsed["p_opts"], config)
+            api_key, env_candidates, _ = _find_opencode_api_key(
+                str(pid),
+                parsed["p_cfg"],
+                parsed["p_opts"],
+                config,
+                strict_explicit_env=False,
+            )
             provider_list.append({
                 "id": str(pid),
                 "name": str(parsed["p_cfg"].get("name") or pid),
@@ -335,6 +533,8 @@ def inspect_opencode_environment(config: dict) -> dict:
 def probe_environment_keys(config: dict) -> dict[str, bool]:
     """只读返回常用 API Key 环境变量的存在布尔状态（不返回密钥原文）。"""
     names = [
+        "OPENCODE_API_KEY",
+        "OPENCODE_GO_API_KEY",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "OPENAI_API_KEY",
@@ -345,14 +545,25 @@ def probe_environment_keys(config: dict) -> dict[str, bool]:
         "Z_AI_API_KEY",
         "XAI_API_KEY",
     ]
-    custom = (config.get("api_key_env") or "").strip()
-    if custom and custom not in names:
-        names.insert(0, custom)
-    return {name: bool(os.environ.get(name, "").strip()) for name in names}
+    raw_custom = (config.get("api_key_env") or "").strip()
+    if raw_custom:
+        try:
+            custom = validate_api_key_env_name(raw_custom)
+        except ValueError:
+            custom = ""
+        if custom and custom not in names:
+            names.insert(0, custom)
+    return {name: bool(_get_env_value(name)) for name in names}
 
 
-def resolve_opencode_profile(config: dict) -> dict:
-    """结合用户显式配置与本机 opencode.json(c) 解析最终请求参数。"""
+def resolve_opencode_profile(
+    config: dict,
+    *,
+    data_root: Path | None = None,
+    session_id: str | None = None,
+    project_hint: str | None = None,
+) -> dict:
+    """结合用户显式配置、本地加密存储与本机 opencode.json(c) 解析最终请求参数。"""
     oc_cfg, _ = _load_opencode_merged_config(config.get("opencode_config_path"))
 
     raw_model = (config.get("model") or "").strip()
@@ -383,19 +594,34 @@ def resolve_opencode_profile(config: dict) -> dict:
     if not base_url:
         raise BackendError(f"OpenCode provider '{provider_id}' 缺少 base_url；请通过 configure --base-url 指定")
 
-    api_key, _ = _find_opencode_api_key(provider_id, p_cfg, p_opts, config)
+    api_key, _, key_source = _find_opencode_api_key(
+        provider_id,
+        p_cfg,
+        p_opts,
+        config,
+        data_root=data_root,
+        strict_explicit_env=True,
+    )
     if not api_key:
-        hint_env = config.get("api_key_env") or defaults.get("api_key_env") or "API_KEY"
-        raise BackendError(f"OpenCode provider '{provider_id}' 缺少 API Key；请设置环境变量 {hint_env} 或在 opencode.json 配置")
+        hint_env = config.get("api_key_env") or defaults.get("api_key_env") or "OPENCODE_API_KEY"
+        raise BackendError(
+            f"OpenCode provider '{provider_id}' 缺少 API Key；"
+            f"请在设置面板的 API Key 输入框直接保存密钥，或设置环境变量 {hint_env} / 在 opencode.json 配置"
+        )
 
+    effective_session = (session_id or current_conversation_id() or "").strip()
     headers: dict[str, str] = {
         "User-Agent": f"opencode/{_detect_opencode_version(config)}",
+        "x-opencode-client": "cli",
+        "x-opencode-session": _make_opencode_id("ses", effective_session or None),
+        "x-opencode-request": _make_opencode_id("msg"),
+        "x-opencode-project": _make_opencode_project_id(project_hint),
     }
     for src in (p_opts.get("headers"), m_cfg.get("headers"), config.get("opencode_headers")):
         if isinstance(src, dict):
             for k, v in src.items():
                 if k and v is not None:
-                    headers[str(k)] = _resolve_secret_value(str(v))
+                    _set_header_ci(headers, str(k), _resolve_secret_value(str(v)))
 
     return {
         "provider_id": provider_id,
@@ -403,18 +629,28 @@ def resolve_opencode_profile(config: dict) -> dict:
         "wire_api": wire_api,
         "base_url": base_url.rstrip("/"),
         "api_key": api_key,
+        "key_source": key_source,
         "headers": headers,
         "reasoning_effort": config.get("reasoning_effort"),
     }
 
 
-def resolve_api_key(config: dict) -> str:
+def resolve_api_key(config: dict, *, data_root: Path | None = None) -> str:
     provider = config.get("provider", "agy")
     if provider == "agy":
         return "built-in"
     if provider == "opencode":
-        return resolve_opencode_profile(config)["api_key"]
-    env_name = config.get("api_key_env")
+        return resolve_opencode_profile(config, data_root=data_root)["api_key"]
+    raw_env_name = (config.get("api_key_env") or "").strip()
+    env_name = ""
+    if raw_env_name:
+        try:
+            env_name = validate_api_key_env_name(raw_env_name)
+        except ValueError as exc:
+            raise BackendError(str(exc)) from exc
+    stored_key, _ = _load_direct_or_stored_key(provider, config, data_root=data_root)
+    if stored_key:
+        return stored_key
     candidates = [env_name] if env_name else (
         ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
         if provider == "gemini"
@@ -422,11 +658,11 @@ def resolve_api_key(config: dict) -> str:
     )
     for name in candidates:
         if name:
-            val = os.environ.get(name, "").strip()
+            val = _get_env_value(name)
             if val:
                 return val
     joined = " / ".join(c for c in candidates if c)
-    raise BackendError(f"未找到命名模型 API Key；请设置环境变量 {joined} 或运行 configure")
+    raise BackendError(f"未找到命名模型 API Key；请在设置面板直接加密保存密钥，或设置环境变量 {joined}")
 
 
 def _post_json(url: str, headers: dict[str, str], payload: dict, timeout: float) -> dict:
@@ -526,14 +762,16 @@ def _call_chat_completions(
         data = _post_json(url, headers, payload, timeout)
     except BackendError as exc:
         msg = str(exc)
-        if any(code in msg for code in ("HTTP 400", "HTTP 422", "json_schema", "response_format", "reasoning_effort")):
+        if not _is_non_retryable_400(msg) and any(
+            code in msg for code in ("HTTP 400", "HTTP 422", "json_schema", "response_format", "reasoning_effort")
+        ):
             payload.pop("reasoning_effort", None)
             payload["response_format"] = {"type": "json_object"}
             try:
                 data = _post_json(url, headers, payload, timeout)
             except BackendError as exc2:
                 msg2 = str(exc2)
-                if any(code in msg2 for code in ("HTTP 400", "HTTP 422", "response_format")):
+                if not _is_non_retryable_400(msg2) and any(code in msg2 for code in ("HTTP 400", "HTTP 422", "response_format")):
                     payload.pop("response_format", None)
                     data = _post_json(url, headers, payload, timeout)
                 else:
@@ -597,7 +835,9 @@ def _call_responses_api(
         data = _post_json(url, headers, payload, timeout)
     except BackendError as exc:
         msg = str(exc)
-        if any(code in msg for code in ("HTTP 400", "HTTP 422", "json_schema", "reasoning")):
+        if not _is_non_retryable_400(msg) and any(
+            code in msg for code in ("HTTP 400", "HTTP 422", "json_schema", "reasoning")
+        ):
             payload.pop("reasoning", None)
             payload["text"] = {"format": {"type": "json_object"}}
             data = _post_json(url, headers, payload, timeout)
@@ -683,7 +923,7 @@ def _call_anthropic_messages(
 
 
 def _call_opencode(config: dict, system_prompt: str, context: dict, timeout: float) -> tuple[dict, dict]:
-    profile = resolve_opencode_profile(config)
+    profile = resolve_opencode_profile(config, project_hint=context.get("project_hint"))
     wire_api = profile["wire_api"]
     base_url = profile["base_url"]
     api_key = profile["api_key"]
@@ -924,6 +1164,7 @@ def inspect_backend_status(
     *,
     agy_home: Path | None = None,
     rpc_client: LanguageServerClient | None = None,
+    data_root: Path | None = None,
 ) -> dict:
     """统一探测当前配置模型后端的健康与就绪状态，供 doctor 与 MCP App 共用。"""
     provider = config.get("provider", "agy")
@@ -955,7 +1196,13 @@ def inspect_backend_status(
         }
     if provider == "opencode":
         try:
-            profile = resolve_opencode_profile(config)
+            profile = resolve_opencode_profile(config, data_root=data_root)
+            source_label = {
+                "draft": "面板临时输入密钥",
+                "encrypted_store": "本地加密密钥",
+                "opencode_config": "opencode.json",
+                "opencode_auth": "opencode auth.json",
+            }.get(profile.get("key_source") or "", profile.get("key_source") or "环境变量")
             return {
                 "provider": "opencode",
                 "provider_id": profile["provider_id"],
@@ -963,16 +1210,17 @@ def inspect_backend_status(
                 "wire_api": profile["wire_api"],
                 "base_url": profile["base_url"],
                 "api_key": "configured",
+                "key_source": profile.get("key_source") or "",
                 "ready": True,
                 "detail": (
                     f"已解析 {profile['provider_id']}/{profile['model_id']} "
-                    f"[{profile['wire_api']}] -> {profile['base_url']}"
+                    f"[{profile['wire_api']}] -> {profile['base_url']}（凭证来源：{source_label}；已自动注入 x-opencode-session）"
                 ),
             }
         except BackendError as exc:
             return {"provider": "opencode", "ready": False, "error": str(exc), "detail": str(exc)}
     try:
-        resolve_api_key(config)
+        resolve_api_key(config, data_root=data_root)
         base_url = config.get("base_url") or (
             "https://generativelanguage.googleapis.com/v1beta"
             if provider == "gemini"
@@ -984,7 +1232,7 @@ def inspect_backend_status(
             "base_url": base_url,
             "api_key": "configured",
             "ready": True,
-            "detail": f"凭证环境变量已就绪，目标端点 {base_url}",
+            "detail": f"凭证已就绪，目标端点 {base_url}",
         }
     except BackendError as exc:
         return {

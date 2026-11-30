@@ -25,6 +25,7 @@ from model_client import (  # noqa: E402
     inspect_opencode_environment,
     probe_environment_keys,
 )
+from secret_store import describe_secrets  # noqa: E402
 from usage_ledger import usage_report, usage_scope  # noqa: E402
 
 ROOT = SCRIPTS_DIR.parent
@@ -94,12 +95,13 @@ def build_dashboard(root: Path) -> dict:
         "agy_models": inspect_agy_models(),
         "opencode_env": inspect_opencode_environment(config),
         "env_keys": probe_environment_keys(config),
+        "stored_secrets": describe_secrets(root),
         "usage": usage_report(root),
     }
 
 
-def validate_backend_readiness(draft_config: dict) -> dict:
-    status = inspect_backend_status(draft_config)
+def validate_backend_readiness(draft_config: dict, *, data_root: Path | None = None) -> dict:
+    status = inspect_backend_status(draft_config, data_root=data_root)
     if not status.get("ready"):
         raise BackendError(status.get("error") or "命名模型后端未就绪")
     return status
@@ -218,7 +220,15 @@ class AgyTitleMcpServer:
                         },
                         "model": {"type": "string", "description": "模型名称或 provider/model"},
                         "base_url": {"type": ["string", "null"], "description": "自定义 API Base URL"},
-                        "api_key_env": {"type": ["string", "null"], "description": "API Key 环境变量名"},
+                        "api_key": {
+                            "type": ["string", "null"],
+                            "description": "直接保存的 API Key（持久化时自动加密存入本地 secrets.json，不存明文）",
+                        },
+                        "clear_api_key": {
+                            "type": "boolean",
+                            "description": "是否清除当前后端已加密保存的 API Key",
+                        },
+                        "api_key_env": {"type": ["string", "null"], "description": "API Key 环境变量名（可选，勿填明文密钥）"},
                         "agy_mode": {"type": "string", "enum": ["auto", "rpc", "cli"]},
                         "agy_bin": {"type": ["string", "null"], "description": "显式指定 agy CLI 路径"},
                         "opencode_wire_api": {
@@ -341,8 +351,16 @@ class AgyTitleMcpServer:
             if name == "app_test_model":
                 current = agy_title.load_config(self.root)
                 draft = args.get("draft_config") if isinstance(args.get("draft_config"), dict) else {}
-                merged = agy_title.validate_config({**current, **draft})
-                readiness = validate_backend_readiness(merged)
+                transient_api_key = str(draft.get("api_key") or "").strip()
+                clear_api_key = bool(draft.get("clear_api_key"))
+                clean_draft = {k: v for k, v in draft.items() if k not in ("api_key", "clear_api_key")}
+                merged = agy_title.validate_config({**current, **clean_draft})
+                runtime_cfg = dict(merged)
+                if transient_api_key:
+                    runtime_cfg["api_key"] = transient_api_key
+                elif clear_api_key:
+                    runtime_cfg["_ignore_stored_secret"] = True
+                readiness = validate_backend_readiness(runtime_cfg, data_root=self.root)
                 if not args.get("run_sample"):
                     return {
                         "content": [{"type": "text", "text": readiness["detail"]}],
@@ -350,11 +368,11 @@ class AgyTitleMcpServer:
                     }
                 started = time.monotonic()
                 rpc_client = None
-                if merged.get("provider") == "agy":
+                if runtime_cfg.get("provider") == "agy":
                     rpc_client = LanguageServerClient.discover(resolve_antigravity_home())
                 with usage_scope(self.root, "settings_test", "settings-panel"):
                     candidate, usage = generate_title(
-                        merged,
+                        runtime_cfg,
                         _default_test_context(merged),
                         self.plugin_root,
                         rpc_client=rpc_client,

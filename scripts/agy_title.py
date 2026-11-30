@@ -32,7 +32,9 @@ from model_client import (
     inspect_agy_models,
     inspect_backend_status,
     inspect_opencode_environment,
+    validate_api_key_env_name,
 )
+from secret_store import delete_secret, describe_secrets, set_secret
 from usage_ledger import merge_usage, usage_report, usage_scope
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,11 +126,20 @@ def load_config(root: Path) -> dict:
 
 
 def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> dict:
-    """校验并原子更新 config.json，供 CLI 与 MCP App 设置面板共用。"""
+    """校验并原子更新 config.json，密钥明文仅加密写入 secrets.json，绝不写入 config.json。"""
     config_path = root / "config.json"
-    current = load_config(root)
-    stored = {} if reset_defaults else read_json(config_path)
+    if reset_defaults:
+        current = dict(DEFAULTS)
+        stored: dict = {}
+    else:
+        try:
+            current = load_config(root)
+        except Exception:
+            current = dict(DEFAULTS)
+        stored = read_json(config_path)
     next_raw = dict(stored)
+    next_raw.pop("api_key", None)
+    next_raw.pop("clear_api_key", None)
 
     if "provider" in patch and patch["provider"]:
         new_provider = str(patch["provider"]).strip()
@@ -176,7 +187,19 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
         else:
             next_raw[key] = val
 
+    if next_raw.get("api_key_env"):
+        next_raw["api_key_env"] = validate_api_key_env_name(next_raw["api_key_env"])
+
     validated = validate_config(next_raw)
+
+    target_provider = validated["provider"]
+    clear_secret = bool(patch.get("clear_api_key"))
+    raw_secret = str(patch.get("api_key") or "").strip() if "api_key" in patch and patch.get("api_key") is not None else ""
+    if clear_secret and target_provider != "agy":
+        delete_secret(root, target_provider)
+    if raw_secret and target_provider != "agy":
+        set_secret(root, target_provider, raw_secret)
+
     atomic_json(config_path, next_raw)
     return validated
 
@@ -839,7 +862,8 @@ def doctor(root: Path, config: dict, conversation_id: str | None = None) -> dict
             if rpc is not None
             else {"status": "not_found"}
         ),
-        "model_backend": inspect_backend_status(config, agy_home=agy_home, rpc_client=rpc),
+        "model_backend": inspect_backend_status(config, agy_home=agy_home, rpc_client=rpc, data_root=root),
+        "stored_secrets": describe_secrets(root),
     }
 
     plugin_dir = Path.home() / ".gemini" / "config" / "plugins" / "agy-title"
@@ -957,6 +981,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--provider", choices=("agy", "opencode", "gemini", "openai_compat"))
     p.add_argument("--model")
     p.add_argument("--base-url")
+    p.add_argument("--api-key", help="直接加密保存 API Key 到本地 secrets.json（不写明文到 config.json）")
+    p.add_argument("--clear-api-key", action="store_true", help="清除当前后端已加密保存的 API Key")
     p.add_argument("--api-key-env")
     p.add_argument("--agy-mode", choices=("auto", "rpc", "cli"))
     p.add_argument("--agy-bin")
@@ -1038,6 +1064,7 @@ def _build_configure_patch(args: argparse.Namespace) -> dict:
         ("provider", "provider"),
         ("model", "model"),
         ("base_url", "base_url"),
+        ("api_key", "api_key"),
         ("api_key_env", "api_key_env"),
         ("agy_mode", "agy_mode"),
         ("agy_bin", "agy_bin"),
@@ -1047,11 +1074,14 @@ def _build_configure_patch(args: argparse.Namespace) -> dict:
         ("reasoning_effort", "reasoning_effort"),
         ("timeout", "model_timeout_seconds"),
     )
-    return {
+    patch = {
         cfg_key: getattr(args, attr)
         for attr, cfg_key in mapping
         if getattr(args, attr) is not None
     }
+    if getattr(args, "clear_api_key", False):
+        patch["clear_api_key"] = True
+    return patch
 
 
 def main() -> int:
