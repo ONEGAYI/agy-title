@@ -74,6 +74,13 @@ class _FakeRPC:
 
 
 class TestModelClient(unittest.TestCase):
+    def setUp(self):
+        self._isolated_data_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._isolated_data_dir.cleanup)
+        env_patcher = patch.dict(os.environ, {"AGY_TITLE_DATA": self._isolated_data_dir.name}, clear=False)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
     def test_agy_rpc_ephemeral_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             agy_home = Path(tmp) / "agy_home"
