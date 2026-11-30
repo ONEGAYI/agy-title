@@ -40,7 +40,7 @@ SUPPORTED_PROTOCOLS = (
     "2025-03-26",
     "2024-11-05",
 )
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 
 
 def _default_test_context(draft_config: dict) -> dict:

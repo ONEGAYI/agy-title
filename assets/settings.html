@@ -1932,7 +1932,7 @@
 
     async connect() {
       const res = await this.request("ui/initialize", {
-        appInfo: { name: "agy-title-settings", version: "0.3.0" },
+        appInfo: { name: "agy-title-settings", version: "0.4.0" },
         appCapabilities: {},
         protocolVersion: "2026-01-26",
       }, 10000);
@@ -2861,6 +2861,22 @@
     ));
   }
 
+  function checkBackendCapabilities(dash) {
+    if (!dash || typeof dash !== "object") return false;
+    const supported = Boolean(dash.stored_secrets && typeof dash.stored_secrets === "object");
+    if (!supported) {
+      const ver = dash.version ? `v${dash.version}` : "旧版本";
+      showBanner(
+        "globalAlert",
+        `检测到 AGY Title 后台 MCP 服务仍在运行旧进程（${ver}），尚未加载加密密钥存储模块。请先在 Plugins Manager 关闭再重新开启 AGY Title（或重启 Antigravity），再保存 API Key。`,
+        "err"
+      );
+    } else {
+      showBanner("globalAlert", "");
+    }
+    return supported;
+  }
+
   function applyDashboard(dash) {
     state.dashboard = dash;
     state.draft = JSON.parse(JSON.stringify(dash.config));
@@ -2869,6 +2885,7 @@
     resetAgyPickerUi();
     renderHeaderAndMeta();
     syncDraftToForm();
+    checkBackendCapabilities(dash);
     if (dash.initial_section && ["model", "usage"].includes(dash.initial_section)) {
       setActiveTab(dash.initial_section);
     } else {
@@ -2881,8 +2898,9 @@
       const res = await bridge.callServerTool("app_get_dashboard", {});
       if (res.structuredContent) {
         applyDashboard(res.structuredContent);
+      } else {
+        showBanner("globalAlert", "");
       }
-      showBanner("globalAlert", "");
     } catch (err) {
       showBanner("globalAlert", `加载面板状态失败: ${err.message}`, "err");
     }
@@ -3090,14 +3108,38 @@
         return;
       }
       const patch = buildPayloadWithSecret();
+      const targetProvider = patch.provider;
       const savedNewSecret = Boolean(patch.api_key);
       const clearedSecret = Boolean(patch.clear_api_key);
       $("saveBtn").disabled = true;
       showBanner("testResultBox", "正在保存配置并刷新状态…", "info", true);
       try {
         const res = await bridge.callServerTool("app_save_config", { patch });
-        if (res.structuredContent) {
-          applyDashboard(res.structuredContent);
+        const sc = res.structuredContent;
+        const secretSupported = Boolean(sc && sc.stored_secrets && typeof sc.stored_secrets === "object");
+        if (savedNewSecret && targetProvider !== "agy") {
+          const entry = secretSupported ? sc.stored_secrets[targetProvider] : null;
+          if (!secretSupported || !entry || !entry.configured) {
+            if (sc) checkBackendCapabilities(sc);
+            showBanner(
+              "testResultBox",
+              "API Key 未保存：后台 MCP 服务仍在运行旧进程，未支持加密写入 secrets.json。请先在 Plugins Manager 关闭再开启 AGY Title（或重启 Antigravity）后再点击保存。",
+              "err"
+            );
+            return;
+          }
+        }
+        if (clearedSecret && targetProvider !== "agy" && !secretSupported) {
+          if (sc) checkBackendCapabilities(sc);
+          showBanner(
+            "testResultBox",
+            "清除密钥未生效：后台 MCP 服务仍在运行旧进程，请重启 AGY Title 插件后重试。",
+            "err"
+          );
+          return;
+        }
+        if (sc) {
+          applyDashboard(sc);
         }
         const okMsg = savedNewSecret
           ? "配置已保存，API Key 已加密存入本地 secrets.json 并实时生效。"

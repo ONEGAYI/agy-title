@@ -50,6 +50,7 @@ class TestMcpServerAndPanel(unittest.TestCase):
             self.assertIn("ocHeadersInput", html)
             self.assertIn("ocApiKeyInput", html)
             self.assertIn("directApiKeyInput", html)
+            self.assertIn("checkBackendCapabilities", html)
             self.assertIn("agyModelSelect", html)
             self.assertIn("agyModelSearch", html)
             self.assertIn("agyPickerTrigger", html)
