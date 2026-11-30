@@ -193,7 +193,7 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 secrets_disk = (root / "secrets.json").read_text(encoding="utf-8")
                 self.assertNotIn(raw_go_key, secrets_disk)
 
-                # 2) 使用已加密保存的密钥执行 readiness 校验应直接通过，且不泄露密钥
+                # 2) 使用已加密保存的密钥执行 readiness 校验应直接通过，且回传最新 env_keys / stored_secrets 且不泄露密钥
                 ready_resp = server.call_tool(
                     "app_test_model",
                     {
@@ -206,6 +206,8 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 )
                 self.assertFalse(ready_resp.get("isError"))
                 self.assertTrue(ready_resp["structuredContent"]["ok"])
+                self.assertIn("env_keys", ready_resp["structuredContent"])
+                self.assertIn("stored_secrets", ready_resp["structuredContent"])
                 self.assertNotIn(raw_go_key, json.dumps(ready_resp, ensure_ascii=False))
 
                 # 3) 清除密钥后不再处于已保存状态
@@ -238,6 +240,22 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 dash = server.call_tool("app_get_dashboard", {})["structuredContent"]
                 self.assertIn("OPENCODE_API_KEY", dash["env_keys"])
                 self.assertNotIn("oc_sk_", json.dumps(dash["config"], ensure_ascii=False))
+
+                # 5) 历史 config.json 若残存明文 api_key 或非法明文 api_key_env，面板与诊断绝不回传明文
+                legacy_secret = "oc_sk_legacy_leaked_in_old_config_7788"
+                (root / "config.json").write_text(
+                    json.dumps({
+                        "provider": "opencode",
+                        "model": "auto",
+                        "api_key": legacy_secret,
+                        "api_key_env": legacy_secret,
+                    }),
+                    encoding="utf-8",
+                )
+                legacy_dash = server.call_tool("app_get_dashboard", {})
+                self.assertFalse(legacy_dash.get("isError"))
+                self.assertNotIn(legacy_secret, json.dumps(legacy_dash, ensure_ascii=False))
+                self.assertIsNone(legacy_dash["structuredContent"]["config"]["api_key_env"])
 
     def test_app_test_model_sample_and_auto_fallback_readiness(self):
         with tempfile.TemporaryDirectory() as tmp:

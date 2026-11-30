@@ -408,18 +408,39 @@ class TestModelClient(unittest.TestCase):
                 "sk-stored-openai-token-5678",
             )
 
-            # 2) 未保存的草稿明文 api_key 在试跑时优先级高于已保存密钥，且不落盘
+            # 2) 未保存的草稿明文 api_key 通过独立 SecretOverride 传入，优先级高于已保存密钥且不落盘
             prof_draft = model_client.resolve_opencode_profile(
                 {
                     "provider": "opencode",
                     "model": "opencode-go/deepseek-v4-flash",
-                    "api_key": "oc_sk_transient_draft_only",
                     "opencode_config_path": str(oc_path),
                 },
                 data_root=root,
+                secret_override=model_client.SecretOverride(api_key="oc_sk_transient_draft_only"),
             )
             self.assertEqual(prof_draft["api_key"], "oc_sk_transient_draft_only")
             self.assertEqual(secret_store.get_secret(root, "opencode"), "oc_sk_stored_encrypted_token_8899")
+
+            # ignore_stored=True 时应忽略已存密钥并回退到其他来源/报错
+            with patch.dict(os.environ, {"OPENCODE_API_KEY": "", "OPENCODE_GO_API_KEY": ""}, clear=False), \
+                 patch.object(model_client, "_read_windows_registry_env", return_value=""):
+                with self.assertRaises(model_client.BackendError):
+                    model_client.resolve_opencode_profile(
+                        {
+                            "provider": "opencode",
+                            "model": "opencode-go/deepseek-v4-flash",
+                            "opencode_config_path": str(oc_path),
+                        },
+                        data_root=root,
+                        secret_override=model_client.SecretOverride(ignore_stored=True),
+                    )
+
+            # 2.5) 合法大写环境变量名（如 SK_API_KEY / GSK_TOKEN / AIZA_KEY）不应被前缀规则误拦
+            for valid_env in ("SK_API_KEY", "GSK_TOKEN", "AIZA_KEY", "OPENCODE_GO_API_KEY"):
+                self.assertEqual(model_client.validate_api_key_env_name(valid_env), valid_env)
+            for bad_secret in ("oc_sk_3abcdef1234567890jiCEWPsQ5CiRN", "sk-proj-123456", "AIzaSyAbc1234567890", "gsk_1234567890"):
+                with self.assertRaises(ValueError, msg=bad_secret):
+                    model_client.validate_api_key_env_name(bad_secret)
 
             # 3) 清除加密密钥后，往 api_key_env 误填明文 Key 时必须报错，绝不静默回退到 opencode.json
             secret_store.delete_secret(root, "opencode")
@@ -451,15 +472,14 @@ class TestModelClient(unittest.TestCase):
                         data_root=root,
                     )
 
-            # 5) 进程 os.environ 未刷新时，可通过 Windows 注册表回退读取新设置的环境变量
-            with patch.dict(os.environ, {}, clear=False), \
+            # 5) 进程 os.environ 未刷新时，可通过 Windows 注册表回退读取新设置的 OPENCODE_GO_API_KEY（即使未手填 api_key_env）
+            with patch.dict(os.environ, {"OPENCODE_API_KEY": ""}, clear=False), \
                  patch.object(model_client, "_read_windows_registry_env", side_effect=lambda k: "oc_from_reg" if k == "OPENCODE_GO_API_KEY" else ""):
                 os.environ.pop("OPENCODE_GO_API_KEY", None)
                 prof_reg = model_client.resolve_opencode_profile(
                     {
                         "provider": "opencode",
                         "model": "opencode-go/deepseek-v4.1-flash",
-                        "api_key_env": "OPENCODE_GO_API_KEY",
                     },
                     data_root=root,
                 )
@@ -470,7 +490,7 @@ class TestModelClient(unittest.TestCase):
             auth_file = data_home / "opencode" / "auth.json"
             auth_file.parent.mkdir(parents=True)
             auth_file.write_text(json.dumps({"opencode": {"key": "oc-auth-key"}}), encoding="utf-8")
-            with patch.dict(os.environ, {"XDG_DATA_HOME": str(data_home), "OPENCODE_API_KEY": ""}, clear=False), \
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(data_home), "OPENCODE_API_KEY": "", "OPENCODE_GO_API_KEY": ""}, clear=False), \
                  patch.object(model_client, "_read_windows_registry_env", return_value=""):
                 prof_auth = model_client.resolve_opencode_profile(
                     {

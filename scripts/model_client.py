@@ -1,6 +1,7 @@
 """三类独立命名模型客户端：AGY 内置模型（RPC 临时会话 / CLI）、OpenCode 请求体直连、Gemini / OpenAI 兼容 API。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -54,6 +55,7 @@ _OPENCODE_PROVIDER_DEFAULTS: dict[str, dict] = {
         "base_url": "https://opencode.ai/zen/go/v1",
         "wire_api": "chat_completions",
         "api_key_env": "OPENCODE_API_KEY",
+        "api_key_envs": ("OPENCODE_GO_API_KEY", "OPENCODE_API_KEY"),
     },
     "opencode": {
         "base_url": "https://opencode.ai/zen/v1",
@@ -116,17 +118,16 @@ _NPM_TO_WIRE_API = {
 
 _BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SECRET_LIKE_PREFIXES = (
+_CASE_SENSITIVE_SECRET_PREFIXES = (
     "oc_sk_",
-    "oc-",
-    "sk-",
-    "sk_",
-    "aiza",
+    "sk_live_",
+    "sk_test_",
+    "sk_proj_",
+    "AIza",
     "gsk_",
-    "xai-",
     "ghp_",
+    "gho_",
     "github_pat_",
-    "bearer ",
 )
 _NON_RETRYABLE_400_MARKERS = (
     "missingsessionid",
@@ -137,6 +138,14 @@ _NON_RETRYABLE_400_MARKERS = (
     "insufficient_quota",
     "permission_denied",
 )
+
+
+@dataclass(frozen=True)
+class SecretOverride:
+    """运行期临时密钥覆写参数，避免在配置字典中夹带明文或控制键。"""
+
+    api_key: str = ""
+    ignore_stored: bool = False
 
 
 def _read_windows_registry_env(name: str) -> str:
@@ -175,19 +184,35 @@ def _get_env_value(name: str) -> str:
 
 
 def validate_api_key_env_name(raw: str | None) -> str:
-    """校验 api_key_env 是否为合法环境变量名，防止把 API Key 明文误写入该字段。"""
+    """校验 api_key_env 是否为合法环境变量名，精准拦截明文 API Key 且不误拦大写环境变量名。"""
     val = str(raw or "").strip()
     if not val:
         return ""
-    if val in os.environ:
+    if val in os.environ or _get_env_value(val):
         return val
-    lower = val.lower()
-    if any(lower.startswith(prefix) for prefix in _SECRET_LIKE_PREFIXES) or not _ENV_NAME_RE.fullmatch(val):
+    is_secret_like = (
+        not _ENV_NAME_RE.fullmatch(val)
+        or val.startswith(_CASE_SENSITIVE_SECRET_PREFIXES)
+        or (val.startswith("sk_") and len(val) >= 16)
+    )
+    if is_secret_like:
         raise ValueError(
             "api_key_env 只能填写环境变量名（如 OPENCODE_API_KEY），不能填写 API Key 明文；"
             "如需直接填写密钥，请使用加密 API Key 输入框"
         )
     return val
+
+
+def _parse_explicit_env_name(raw_env: str | None, *, strict: bool) -> str:
+    text = str(raw_env or "").strip()
+    if not text:
+        return ""
+    try:
+        return validate_api_key_env_name(text)
+    except ValueError as exc:
+        if strict:
+            raise BackendError(str(exc)) from exc
+        return ""
 
 
 def _resolve_data_root(data_root: Path | None = None) -> Path:
@@ -202,13 +227,19 @@ def _resolve_data_root(data_root: Path | None = None) -> Path:
     return resolve_antigravity_home() / "agy-title"
 
 
-def _load_direct_or_stored_key(provider: str, config: dict, data_root: Path | None = None) -> tuple[str, str]:
-    """按优先级获取直填草稿密钥或本地加密持久化密钥，返回 (明文密钥, 来源标签)。"""
-    transient = str(config.get("api_key") or "").strip()
-    if transient:
-        return transient, "draft"
-    if config.get("_ignore_stored_secret"):
-        return "", ""
+def _load_direct_or_stored_key(
+    provider: str,
+    *,
+    data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
+) -> tuple[str, str]:
+    """按优先级获取临时草稿密钥或本地加密持久化密钥，返回 (明文密钥, 来源标签)。"""
+    if secret_override is not None:
+        transient = secret_override.api_key.strip()
+        if transient:
+            return transient, "draft"
+        if secret_override.ignore_stored:
+            return "", ""
     try:
         stored = get_secret(_resolve_data_root(data_root), provider)
     except SecretStoreError as exc:
@@ -420,26 +451,15 @@ def _find_opencode_api_key(
     config: dict,
     *,
     data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
     strict_explicit_env: bool = False,
 ) -> tuple[str, list[str], str]:
     """按优先级解析 OpenCode API Key，同时返回候选环境变量名清单与密钥来源。"""
     defaults = _OPENCODE_PROVIDER_DEFAULTS.get(provider_id.lower(), {})
     env_candidates: list[str] = []
-    raw_explicit_env = (config.get("api_key_env") or "").strip()
-    explicit_env = ""
-    if raw_explicit_env:
-        if strict_explicit_env:
-            try:
-                explicit_env = validate_api_key_env_name(raw_explicit_env)
-            except ValueError as exc:
-                raise BackendError(str(exc)) from exc
-            env_candidates.append(explicit_env)
-        else:
-            try:
-                explicit_env = validate_api_key_env_name(raw_explicit_env)
-                env_candidates.append(explicit_env)
-            except ValueError:
-                explicit_env = ""
+    explicit_env = _parse_explicit_env_name(config.get("api_key_env"), strict=strict_explicit_env)
+    if explicit_env:
+        env_candidates.append(explicit_env)
 
     raw_inline = str(p_opts.get("apiKey") or "").strip()
     inline_env = re.fullmatch(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", raw_inline)
@@ -450,11 +470,18 @@ def _find_opencode_api_key(
             s = str(item).strip()
             if s and s not in env_candidates:
                 env_candidates.append(s)
+    for default_env in defaults.get("api_key_envs") or ():
+        if default_env and default_env not in env_candidates:
+            env_candidates.append(default_env)
     if defaults.get("api_key_env") and defaults["api_key_env"] not in env_candidates:
         env_candidates.append(defaults["api_key_env"])
 
     if strict_explicit_env:
-        stored_key, source = _load_direct_or_stored_key("opencode", config, data_root=data_root)
+        stored_key, source = _load_direct_or_stored_key(
+            "opencode",
+            data_root=data_root,
+            secret_override=secret_override,
+        )
         if stored_key:
             return stored_key, env_candidates, source
 
@@ -560,6 +587,7 @@ def resolve_opencode_profile(
     config: dict,
     *,
     data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
     session_id: str | None = None,
     project_hint: str | None = None,
 ) -> dict:
@@ -600,6 +628,7 @@ def resolve_opencode_profile(
         p_opts,
         config,
         data_root=data_root,
+        secret_override=secret_override,
         strict_explicit_env=True,
     )
     if not api_key:
@@ -635,20 +664,23 @@ def resolve_opencode_profile(
     }
 
 
-def resolve_api_key(config: dict, *, data_root: Path | None = None) -> str:
+def resolve_api_key(
+    config: dict,
+    *,
+    data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
+) -> str:
     provider = config.get("provider", "agy")
     if provider == "agy":
         return "built-in"
     if provider == "opencode":
-        return resolve_opencode_profile(config, data_root=data_root)["api_key"]
-    raw_env_name = (config.get("api_key_env") or "").strip()
-    env_name = ""
-    if raw_env_name:
-        try:
-            env_name = validate_api_key_env_name(raw_env_name)
-        except ValueError as exc:
-            raise BackendError(str(exc)) from exc
-    stored_key, _ = _load_direct_or_stored_key(provider, config, data_root=data_root)
+        return resolve_opencode_profile(config, data_root=data_root, secret_override=secret_override)["api_key"]
+    env_name = _parse_explicit_env_name(config.get("api_key_env"), strict=True)
+    stored_key, _ = _load_direct_or_stored_key(
+        provider,
+        data_root=data_root,
+        secret_override=secret_override,
+    )
     if stored_key:
         return stored_key
     candidates = [env_name] if env_name else (
@@ -922,8 +954,19 @@ def _call_anthropic_messages(
     return _extract_json_object(text), usage
 
 
-def _call_opencode(config: dict, system_prompt: str, context: dict, timeout: float) -> tuple[dict, dict]:
-    profile = resolve_opencode_profile(config, project_hint=context.get("project_hint"))
+def _call_opencode(
+    config: dict,
+    system_prompt: str,
+    context: dict,
+    timeout: float,
+    *,
+    secret_override: SecretOverride | None = None,
+) -> tuple[dict, dict]:
+    profile = resolve_opencode_profile(
+        config,
+        secret_override=secret_override,
+        project_hint=context.get("project_hint"),
+    )
     wire_api = profile["wire_api"]
     base_url = profile["base_url"]
     api_key = profile["api_key"]
@@ -1165,6 +1208,7 @@ def inspect_backend_status(
     agy_home: Path | None = None,
     rpc_client: LanguageServerClient | None = None,
     data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
 ) -> dict:
     """统一探测当前配置模型后端的健康与就绪状态，供 doctor 与 MCP App 共用。"""
     provider = config.get("provider", "agy")
@@ -1196,7 +1240,7 @@ def inspect_backend_status(
         }
     if provider == "opencode":
         try:
-            profile = resolve_opencode_profile(config, data_root=data_root)
+            profile = resolve_opencode_profile(config, data_root=data_root, secret_override=secret_override)
             source_label = {
                 "draft": "面板临时输入密钥",
                 "encrypted_store": "本地加密密钥",
@@ -1220,7 +1264,7 @@ def inspect_backend_status(
         except BackendError as exc:
             return {"provider": "opencode", "ready": False, "error": str(exc), "detail": str(exc)}
     try:
-        resolve_api_key(config, data_root=data_root)
+        resolve_api_key(config, data_root=data_root, secret_override=secret_override)
         base_url = config.get("base_url") or (
             "https://generativelanguage.googleapis.com/v1beta"
             if provider == "gemini"
@@ -1281,6 +1325,7 @@ def generate_json(
     *,
     before_model=None,
     rpc_client: LanguageServerClient | None = None,
+    secret_override: SecretOverride | None = None,
 ) -> tuple[dict, dict]:
     deadline = time.monotonic() + config["model_timeout_seconds"]
     system_prompt = policy_path.read_text(encoding="utf-8")
@@ -1298,9 +1343,15 @@ def generate_json(
         if provider == "agy":
             result, usage = _call_agy(config, system_prompt, context, remaining, rpc_client=rpc_client)
         elif provider == "opencode":
-            result, usage = _call_opencode(config, system_prompt, context, remaining)
+            result, usage = _call_opencode(
+                config,
+                system_prompt,
+                context,
+                remaining,
+                secret_override=secret_override,
+            )
         elif provider == "gemini":
-            api_key = resolve_api_key(config)
+            api_key = resolve_api_key(config, secret_override=secret_override)
             result, usage = _call_gemini(
                 config.get("base_url") or "",
                 api_key,
@@ -1310,7 +1361,7 @@ def generate_json(
                 remaining,
             )
         elif provider == "openai_compat":
-            api_key = resolve_api_key(config)
+            api_key = resolve_api_key(config, secret_override=secret_override)
             result, usage = _call_chat_completions(
                 config.get("base_url") or "",
                 api_key,
@@ -1345,6 +1396,7 @@ def _generate_title_once(
     *,
     before_model=None,
     rpc_client: LanguageServerClient | None = None,
+    secret_override: SecretOverride | None = None,
 ) -> tuple[dict, dict]:
     trivial = {"", "你好", "您好", "hi", "hello", "嗨", "谢谢", "好的", "好", "ok", "收到", "继续", "嗯"}
     user_texts = [context.get("original_goal", "")] + [
@@ -1365,6 +1417,7 @@ def _generate_title_once(
         plugin_root / "prompts/naming.md",
         before_model=before_model,
         rpc_client=rpc_client,
+        secret_override=secret_override,
     )
     return normalize_project_prefix(result, context), usage
 
@@ -1376,6 +1429,7 @@ def generate_title(
     *,
     before_model=None,
     rpc_client: LanguageServerClient | None = None,
+    secret_override: SecretOverride | None = None,
 ) -> tuple[dict, dict]:
     deadline = time.monotonic() + config.get("model_timeout_seconds", 30)
     candidate, usage = _generate_title_once(
@@ -1384,6 +1438,7 @@ def generate_title(
         plugin_root,
         before_model=before_model,
         rpc_client=rpc_client,
+        secret_override=secret_override,
     )
     current = context.get("current_title", "")
     legacy = bool(current) and (current.count("｜") != 1 or current.startswith("🛠"))
@@ -1399,6 +1454,7 @@ def generate_title(
             plugin_root,
             before_model=before_model,
             rpc_client=rpc_client,
+            secret_override=secret_override,
         )
         usage = merge_usage(usage, retry_usage)
     return candidate, usage

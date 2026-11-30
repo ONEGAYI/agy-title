@@ -19,6 +19,7 @@ from agy_adapter import (  # noqa: E402
 )
 import agy_title  # noqa: E402
 from model_client import (  # noqa: E402
+    SecretOverride,
     generate_title,
     inspect_agy_models,
     inspect_backend_status,
@@ -86,22 +87,28 @@ def _redact_doctor(doc: dict) -> dict:
 
 def build_dashboard(root: Path) -> dict:
     config = agy_title.load_config(root)
+    safe_config = agy_title.redact_config_for_display(config)
     doc = agy_title.doctor(root, config)
     return {
         "version": SERVER_VERSION,
-        "config": config,
+        "config": safe_config,
         "defaults": agy_title.DEFAULTS,
         "doctor": _redact_doctor(doc),
         "agy_models": inspect_agy_models(),
-        "opencode_env": inspect_opencode_environment(config),
-        "env_keys": probe_environment_keys(config),
+        "opencode_env": inspect_opencode_environment(safe_config),
+        "env_keys": probe_environment_keys(safe_config),
         "stored_secrets": describe_secrets(root),
         "usage": usage_report(root),
     }
 
 
-def validate_backend_readiness(draft_config: dict, *, data_root: Path | None = None) -> dict:
-    status = inspect_backend_status(draft_config, data_root=data_root)
+def validate_backend_readiness(
+    draft_config: dict,
+    *,
+    data_root: Path | None = None,
+    secret_override: SecretOverride | None = None,
+) -> dict:
+    status = inspect_backend_status(draft_config, data_root=data_root, secret_override=secret_override)
     if not status.get("ready"):
         raise BackendError(status.get("error") or "命名模型后端未就绪")
     return status
@@ -319,7 +326,15 @@ class AgyTitleMcpServer:
                 }
 
             if name == "update_title_settings":
-                updated = agy_title.update_config(self.root, args)
+                api_key = args.get("api_key") if isinstance(args.get("api_key"), str) else None
+                clear_api_key = bool(args.get("clear_api_key"))
+                clean_args = {k: v for k, v in args.items() if k not in ("api_key", "clear_api_key")}
+                updated = agy_title.update_config(
+                    self.root,
+                    clean_args,
+                    api_key=api_key,
+                    clear_api_key=clear_api_key,
+                )
                 dashboard = build_dashboard(self.root)
                 return {
                     "content": [
@@ -341,7 +356,16 @@ class AgyTitleMcpServer:
             if name == "app_save_config":
                 patch = args.get("patch") if isinstance(args.get("patch"), dict) else {}
                 reset_defaults = bool(args.get("reset_defaults"))
-                agy_title.update_config(self.root, patch, reset_defaults=reset_defaults)
+                api_key = patch.get("api_key") if isinstance(patch.get("api_key"), str) else None
+                clear_api_key = bool(patch.get("clear_api_key"))
+                clean_patch = {k: v for k, v in patch.items() if k not in ("api_key", "clear_api_key")}
+                agy_title.update_config(
+                    self.root,
+                    clean_patch,
+                    reset_defaults=reset_defaults,
+                    api_key=api_key,
+                    clear_api_key=clear_api_key,
+                )
                 dashboard = build_dashboard(self.root)
                 return {
                     "content": [{"type": "text", "text": "配置已保存"}],
@@ -355,27 +379,36 @@ class AgyTitleMcpServer:
                 clear_api_key = bool(draft.get("clear_api_key"))
                 clean_draft = {k: v for k, v in draft.items() if k not in ("api_key", "clear_api_key")}
                 merged = agy_title.validate_config({**current, **clean_draft})
-                runtime_cfg = dict(merged)
-                if transient_api_key:
-                    runtime_cfg["api_key"] = transient_api_key
-                elif clear_api_key:
-                    runtime_cfg["_ignore_stored_secret"] = True
-                readiness = validate_backend_readiness(runtime_cfg, data_root=self.root)
+                override = (
+                    SecretOverride(api_key=transient_api_key, ignore_stored=clear_api_key and not transient_api_key)
+                    if (transient_api_key or clear_api_key)
+                    else None
+                )
+                fresh_env_keys = probe_environment_keys(merged)
+                fresh_secrets = describe_secrets(self.root)
+                readiness = validate_backend_readiness(merged, data_root=self.root, secret_override=override)
                 if not args.get("run_sample"):
                     return {
                         "content": [{"type": "text", "text": readiness["detail"]}],
-                        "structuredContent": {"ok": True, "mode": "check", "readiness": readiness},
+                        "structuredContent": {
+                            "ok": True,
+                            "mode": "check",
+                            "readiness": readiness,
+                            "env_keys": fresh_env_keys,
+                            "stored_secrets": fresh_secrets,
+                        },
                     }
                 started = time.monotonic()
                 rpc_client = None
-                if runtime_cfg.get("provider") == "agy":
+                if merged.get("provider") == "agy":
                     rpc_client = LanguageServerClient.discover(resolve_antigravity_home())
                 with usage_scope(self.root, "settings_test", "settings-panel"):
                     candidate, usage = generate_title(
-                        runtime_cfg,
+                        merged,
                         _default_test_context(merged),
                         self.plugin_root,
                         rpc_client=rpc_client,
+                        secret_override=override,
                     )
                 candidate = agy_title.validate_candidate(candidate, "New Conversation")
                 elapsed_ms = int((time.monotonic() - started) * 1000)
@@ -396,6 +429,8 @@ class AgyTitleMcpServer:
                         "usage": usage,
                         "executed_model": executed_model,
                         "elapsed_ms": elapsed_ms,
+                        "env_keys": fresh_env_keys,
+                        "stored_secrets": fresh_secrets,
                     },
                 }
 

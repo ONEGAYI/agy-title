@@ -94,7 +94,8 @@ def atomic_json(path: Path, value: dict) -> None:
 
 
 def validate_config(raw: dict) -> dict:
-    config = DEFAULTS | raw
+    # 仅接受 DEFAULTS 白名单键，彻底剥离任何未知或历史遗留敏感字段
+    config = {k: raw.get(k, default_val) for k, default_val in DEFAULTS.items()}
     if not isinstance(config["enabled"], bool):
         raise ValueError("enabled 必须是布尔值")
     if config["provider"] not in VALID_PROVIDERS:
@@ -121,12 +122,31 @@ def validate_config(raw: dict) -> dict:
     return config
 
 
+def redact_config_for_display(config: dict) -> dict:
+    """脱敏对外展示配置：若历史 config.json 中 api_key_env 疑似误填明文密钥，隐藏为 None 防止回传前端或终端。"""
+    redacted = {k: config.get(k, default_val) for k, default_val in DEFAULTS.items()}
+    env_name = redacted.get("api_key_env")
+    if env_name:
+        try:
+            validate_api_key_env_name(env_name)
+        except ValueError:
+            redacted["api_key_env"] = None
+    return redacted
+
+
 def load_config(root: Path) -> dict:
     return validate_config(read_json(root / "config.json"))
 
 
-def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> dict:
-    """校验并原子更新 config.json，密钥明文仅加密写入 secrets.json，绝不写入 config.json。"""
+def update_config(
+    root: Path,
+    patch: dict,
+    *,
+    reset_defaults: bool = False,
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+) -> dict:
+    """校验并原子更新 config.json；密钥明文仅通过显式参数加密写入 secrets.json，绝不写入 config.json。"""
     config_path = root / "config.json"
     if reset_defaults:
         current = dict(DEFAULTS)
@@ -137,9 +157,7 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
         except Exception:
             current = dict(DEFAULTS)
         stored = read_json(config_path)
-    next_raw = dict(stored)
-    next_raw.pop("api_key", None)
-    next_raw.pop("clear_api_key", None)
+    next_raw = {k: v for k, v in stored.items() if k in DEFAULTS}
 
     if "provider" in patch and patch["provider"]:
         new_provider = str(patch["provider"]).strip()
@@ -193,9 +211,8 @@ def update_config(root: Path, patch: dict, *, reset_defaults: bool = False) -> d
     validated = validate_config(next_raw)
 
     target_provider = validated["provider"]
-    clear_secret = bool(patch.get("clear_api_key"))
-    raw_secret = str(patch.get("api_key") or "").strip() if "api_key" in patch and patch.get("api_key") is not None else ""
-    if clear_secret and target_provider != "agy":
+    raw_secret = str(api_key or "").strip() if api_key is not None else ""
+    if clear_api_key and target_provider != "agy":
         delete_secret(root, target_provider)
     if raw_secret and target_provider != "agy":
         set_secret(root, target_provider, raw_secret)
@@ -856,7 +873,7 @@ def doctor(root: Path, config: dict, conversation_id: str | None = None) -> dict
         "agy_home": str(agy_home),
         "db_exists": db_path.is_file(),
         "data_dir": str(root),
-        "config": config,
+        "config": redact_config_for_display(config),
         "rpc_server": (
             {"status": "connected", "address": rpc.address, "source": rpc.source}
             if rpc is not None
@@ -981,8 +998,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--provider", choices=("agy", "opencode", "gemini", "openai_compat"))
     p.add_argument("--model")
     p.add_argument("--base-url")
-    p.add_argument("--api-key", help="直接加密保存 API Key 到本地 secrets.json（不写明文到 config.json）")
-    p.add_argument("--clear-api-key", action="store_true", help="清除当前后端已加密保存的 API Key")
     p.add_argument("--api-key-env")
     p.add_argument("--agy-mode", choices=("auto", "rpc", "cli"))
     p.add_argument("--agy-bin")
@@ -1064,7 +1079,6 @@ def _build_configure_patch(args: argparse.Namespace) -> dict:
         ("provider", "provider"),
         ("model", "model"),
         ("base_url", "base_url"),
-        ("api_key", "api_key"),
         ("api_key_env", "api_key_env"),
         ("agy_mode", "agy_mode"),
         ("agy_bin", "agy_bin"),
@@ -1074,14 +1088,11 @@ def _build_configure_patch(args: argparse.Namespace) -> dict:
         ("reasoning_effort", "reasoning_effort"),
         ("timeout", "model_timeout_seconds"),
     )
-    patch = {
+    return {
         cfg_key: getattr(args, attr)
         for attr, cfg_key in mapping
         if getattr(args, attr) is not None
     }
-    if getattr(args, "clear_api_key", False):
-        patch["clear_api_key"] = True
-    return patch
 
 
 def main() -> int:
@@ -1104,7 +1115,18 @@ def main() -> int:
             return 0
         if args.command == "status":
             threads = list((root / "threads").glob("*.json")) if (root / "threads").is_dir() else []
-            print(json.dumps({"config": config, "data_dir": str(root), "tracked_conversations": len(threads)}, ensure_ascii=False, indent=2))
+            print(
+                json.dumps(
+                    {
+                        "config": redact_config_for_display(config),
+                        "data_dir": str(root),
+                        "tracked_conversations": len(threads),
+                        "stored_secrets": describe_secrets(root),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
             return 0
         if args.command == "models":
             print(

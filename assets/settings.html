@@ -2097,31 +2097,53 @@
   }
 
   const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-  const SECRET_LIKE_PREFIXES = [
+  const CASE_SENSITIVE_SECRET_PREFIXES = [
     "oc_sk_",
-    "oc-",
-    "sk-",
-    "sk_",
-    "aiza",
+    "sk_live_",
+    "sk_test_",
+    "sk_proj_",
+    "AIza",
     "gsk_",
-    "xai-",
     "ghp_",
+    "gho_",
     "github_pat_",
-    "bearer ",
   ];
+
+  function lookupEnvKeyState(envName) {
+    const keys = (state.dashboard && state.dashboard.env_keys) || {};
+    const name = String(envName || "").trim();
+    if (!name) return { found: false, present: false };
+    if (Object.prototype.hasOwnProperty.call(keys, name)) {
+      return { found: true, present: Boolean(keys[name]) };
+    }
+    const lower = name.toLowerCase();
+    for (const [k, v] of Object.entries(keys)) {
+      if (k.toLowerCase() === lower) {
+        return { found: true, present: Boolean(v) };
+      }
+    }
+    return { found: false, present: false };
+  }
 
   function isLikelyPlaintextKey(raw) {
     const val = String(raw || "").trim();
     if (!val) return false;
-    const keys = (state.dashboard && state.dashboard.env_keys) || {};
-    if (Object.prototype.hasOwnProperty.call(keys, val) && keys[val]) {
+    if (lookupEnvKeyState(val).present) {
       return false;
     }
-    const lower = val.toLowerCase();
-    if (SECRET_LIKE_PREFIXES.some((p) => lower.startsWith(p))) {
+    if (!ENV_NAME_RE.test(val)) {
       return true;
     }
-    return !ENV_NAME_RE.test(val);
+    if (CASE_SENSITIVE_SECRET_PREFIXES.some((p) => val.startsWith(p))) {
+      return true;
+    }
+    return val.startsWith("sk_") && val.length >= 16;
+  }
+
+  function assertValidApiKeyEnv(envName) {
+    if (envName && isLikelyPlaintextKey(envName)) {
+      throw new Error("环境变量名字段疑似填写了明文 API Key；请改填到上方「API Key（加密保存）」输入框，并清空环境变量名");
+    }
   }
 
   function resetSecretDraftUi() {
@@ -2158,15 +2180,14 @@
       statusEl.textContent = "保存后将清除已存密钥";
       statusEl.style.color = "var(--ui-warn-ink)";
       clearBtn.classList.add("hidden");
+    } else if (info.error) {
+      statusEl.textContent = info.configured ? "⚠ 密钥无法解密，请重新输入" : "⚠ secrets.json 异常，请排查";
+      statusEl.style.color = "var(--ui-err-ink)";
+      clearBtn.classList.toggle("hidden", !info.configured);
     } else if (info.configured) {
-      if (info.error) {
-        statusEl.textContent = "⚠ 密钥无法解密，请重新输入";
-        statusEl.style.color = "var(--ui-err-ink)";
-      } else {
-        const schemeLabel = info.scheme === "dpapi" ? "DPAPI" : "加密";
-        statusEl.textContent = `✓ 已${schemeLabel}保存 (${info.hint || "••••"})`;
-        statusEl.style.color = "var(--ui-ok-ink)";
-      }
+      const schemeLabel = info.scheme === "dpapi" ? "DPAPI" : "加密";
+      statusEl.textContent = `✓ 已${schemeLabel}保存 (${info.hint || "••••"})`;
+      statusEl.style.color = "var(--ui-ok-ink)";
       clearBtn.classList.remove("hidden");
     } else {
       statusEl.textContent = isOc ? "未保存（回退环境变量 / opencode.json）" : "未保存（回退环境变量）";
@@ -2177,7 +2198,6 @@
 
   function updateEnvStatusLabel(elId, envName) {
     const el = $(elId);
-    const keys = (state.dashboard && state.dashboard.env_keys) || {};
     const name = String(envName || "").trim();
     if (!name) {
       el.textContent = "";
@@ -2188,9 +2208,10 @@
       el.style.color = "var(--ui-err-ink)";
       return;
     }
-    if (Object.prototype.hasOwnProperty.call(keys, name)) {
-      el.textContent = keys[name] ? "✓ 已检测到" : "✕ 未检测到";
-      el.style.color = keys[name] ? "var(--ui-ok-ink)" : "var(--ui-warn-ink)";
+    const looked = lookupEnvKeyState(name);
+    if (looked.found) {
+      el.textContent = looked.present ? "✓ 已检测到" : "✕ 未检测到";
+      el.style.color = looked.present ? "var(--ui-ok-ink)" : "var(--ui-warn-ink)";
     } else {
       el.textContent = "待校验";
       el.style.color = "var(--ui-ink-muted)";
@@ -2895,18 +2916,14 @@
           if (strict) throw new Error(`自定义请求头格式错误: ${err.message}`);
         }
       }
-      if (strict && d.api_key_env && isLikelyPlaintextKey(d.api_key_env)) {
-        throw new Error("环境变量名字段疑似填写了明文 API Key；请改填到上方「API Key（加密保存）」输入框，并清空环境变量名");
-      }
+      if (strict) assertValidApiKeyEnv(d.api_key_env);
     } else {
       d.model = $("directModelInput").value.trim();
       d.base_url = $("directBaseUrlInput").value.trim() || null;
       d.api_key_env = $("directKeyEnvInput").value.trim() || null;
       state.secretInput = $("directApiKeyInput").value;
       if (state.secretInput.trim()) state.clearSecret = false;
-      if (strict && d.api_key_env && isLikelyPlaintextKey(d.api_key_env)) {
-        throw new Error("环境变量名字段疑似填写了明文 API Key；请改填到上方「API Key（加密保存）」输入框，并清空环境变量名");
-      }
+      if (strict) assertValidApiKeyEnv(d.api_key_env);
     }
     const eff = $("effortSelect").value;
     d.reasoning_effort = eff === "none" ? null : eff;
@@ -3128,6 +3145,19 @@
           run_sample: runSample,
         });
         const sc = res.structuredContent || {};
+        if (state.dashboard && (sc.env_keys || sc.stored_secrets)) {
+          if (sc.env_keys) state.dashboard.env_keys = sc.env_keys;
+          if (sc.stored_secrets) state.dashboard.stored_secrets = sc.stored_secrets;
+          renderDoctorAndUsage();
+          if (state.draft) {
+            updateSecretStatusUi(state.draft.provider);
+            if (state.draft.provider === "opencode") {
+              updateEnvStatusLabel("ocKeyStatus", state.draft.api_key_env);
+            } else if (state.draft.provider !== "agy") {
+              updateEnvStatusLabel("directKeyStatus", state.draft.api_key_env || defaultDirectEnvFor(state.draft.provider));
+            }
+          }
+        }
         if (runSample) {
           const cand = sc.candidate || {};
           const tok = (sc.usage && sc.usage.total_tokens) ? ` · ${sc.usage.total_tokens} tokens` : "";

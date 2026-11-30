@@ -87,6 +87,31 @@ class TestSecretStore(unittest.TestCase):
             self.assertEqual(secret_store.get_secret(root, "gemini"), short_key)
             self.assertFalse(secret_store.delete_secret(root, "opencode"))
 
+    def test_corrupted_store_refuses_overwrite_and_decrypt_never_creates_master_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            secret_store.set_secret(root, "gemini", "AIza-keep-safe-123456")
+
+            # 模拟 secrets.json 损坏：读/写都必须显式报错，绝不静默返回空或覆盖清空
+            (root / "secrets.json").write_text("{corrupted json", encoding="utf-8")
+            with self.assertRaises(secret_store.SecretStoreError):
+                secret_store.get_secret(root, "gemini")
+            with self.assertRaises(secret_store.SecretStoreError):
+                secret_store.set_secret(root, "opencode", "oc_sk_new_value_999999")
+            # describe_secrets 为只读展示，应安全降级并带 error 说明而不崩溃
+            desc = secret_store.describe_secrets(root)
+            self.assertIn("error", desc["opencode"])
+
+            # 缺失 .secret.key 时解密 v1 密文必须报错，且读路径绝不能新建 .secret.key
+            root2 = Path(tmp) / "data2"
+            token = secret_store.encrypt_text(root2, "sk-read-only-check-123456", force_scheme="v1")
+            key_path = root2 / ".secret.key"
+            self.assertTrue(key_path.is_file())
+            key_path.unlink()
+            with self.assertRaises(secret_store.SecretStoreError):
+                secret_store.decrypt_text(root2, token)
+            self.assertFalse(key_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
