@@ -211,6 +211,8 @@ def set_conversation_lock(
             state.pop("last_seen_title", None)
             state.pop("last_generated_title", None)
         state.pop("last_fingerprint", None)
+        state.pop("last_user_fingerprint", None)
+        state.pop("last_user_turn_count", None)
         state.pop("pending_title", None)
         atomic_json(p, state)
         return {
@@ -373,9 +375,16 @@ def conflicting_titles(
     return sorted(conflicts)
 
 
+def _effective_turns(turns: list[dict]) -> list[dict]:
+    return [
+        t for t in turns
+        if any(m.get("role") == "user" and m.get("text") for m in t.get("messages", []))
+    ]
+
+
 def snapshot(conv: dict, config: dict) -> dict:
     turns = conv.get("turns", [])
-    effective = [t for t in turns if any(m.get("role") == "user" and m.get("text") for m in t.get("messages", []))]
+    effective = _effective_turns(turns)
     title = conv.get("name") or ""
     selected = effective[-config["recent_turns"]:]
     budget = config["max_context_chars"]
@@ -411,11 +420,27 @@ def snapshot(conv: dict, config: dict) -> dict:
         sort_keys=True,
     )
     fingerprint = hashlib.sha256(signature.encode()).hexdigest()
+    user_messages = [
+        [m["text"] for m in t.get("messages", []) if m.get("role") == "user" and m.get("text")]
+        for t in effective
+    ]
+    user_signature = json.dumps(
+        {
+            "policy_version": POLICY_VERSION,
+            "project_hint": context["project_hint"],
+            "user_messages": user_messages,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    user_fingerprint = hashlib.sha256(user_signature.encode()).hexdigest()
     scope_key = hashlib.sha256(str(conv["cwd"]).encode()).hexdigest() if conv.get("cwd") else ""
     return {
         "title": title,
         "latest_id": latest_id,
         "fingerprint": fingerprint,
+        "user_fingerprint": user_fingerprint,
+        "user_turn_count": len(effective),
         "context": context,
         "has_messages": bool(effective),
         "scope_key": scope_key,
@@ -468,19 +493,29 @@ def _is_compliant_title(title: str) -> bool:
 
 
 def confirmation_only(conv: dict, state: dict, config: dict) -> int:
-    if state.get("policy_version") != POLICY_VERSION or not state.get("last_fingerprint"):
+    if state.get("policy_version") != POLICY_VERSION:
+        return 0
+    if not state.get("last_user_fingerprint") and not state.get("last_fingerprint"):
         return 0
     current = conv.get("name") or ""
     if not _is_compliant_title(current):
         return 0
     turns = conv.get("turns", [])
-    index = next((i for i, t in enumerate(turns) if t["id"] == state.get("last_turn_id")), None)
-    if index is None:
-        return 0
-    pending = turns[index + 1:]
+    effective = _effective_turns(turns)
+    prev_user_fp = state.get("last_user_fingerprint")
+    prev_count = state.get("last_user_turn_count")
+    if prev_user_fp and isinstance(prev_count, int) and 0 < prev_count < len(effective):
+        if snapshot({**conv, "turns": effective[:prev_count]}, config)["user_fingerprint"] != prev_user_fp:
+            return 0
+        pending = effective[prev_count:]
+    else:
+        index = next((i for i, t in enumerate(turns) if t["id"] == state.get("last_turn_id")), None)
+        if index is None:
+            return 0
+        pending = turns[index + 1:]
+        if not pending or snapshot({**conv, "turns": turns[:index + 1]}, config)["fingerprint"] != state.get("last_fingerprint"):
+            return 0
     if not pending or len(pending) + state.get("confirmation_skips", 0) > 2:
-        return 0
-    if snapshot({**conv, "turns": turns[:index + 1]}, config)["fingerprint"] != state["last_fingerprint"]:
         return 0
     allowed = {"好", "好的", "可以", "收到", "谢谢", "继续", "ok", "okay", "thanks", "thank you", "continue"}
     for turn in pending:
@@ -682,6 +717,8 @@ def _process_conversation(
             return {"status": "manual_title", "title": before["title"]}
         if state.get("last_fingerprint") == before["fingerprint"]:
             return {"status": "unchanged", "title": before["title"]}
+        if state.get("last_user_fingerprint") == before["user_fingerprint"]:
+            return {"status": "no_new_user_message", "title": before["title"]}
 
         recomputed = False
         while True:
@@ -711,7 +748,7 @@ def _process_conversation(
 
             after_conv = backend.read(conversation_id, transcript_path=transcript_path, cwd=cwd)
             after = snapshot(after_conv, config)
-            if after["fingerprint"] != before["fingerprint"]:
+            if after["user_fingerprint"] != before["user_fingerprint"]:
                 return {"status": "stale_result"}
             if after["title"] != before["title"]:
                 if established:
@@ -728,8 +765,8 @@ def _process_conversation(
             break
 
         state.update(
-            last_turn_id=before["latest_id"],
-            scope_key=before["scope_key"],
+            last_turn_id=after["latest_id"],
+            scope_key=after["scope_key"],
             updated_at=int(time.time()),
             policy_version=POLICY_VERSION,
             confirmation_skips=state.get("confirmation_skips", 0) + skipped if skipped else 0,
@@ -750,7 +787,9 @@ def _process_conversation(
             result["verification"] = "conversation_service_rpc" if verified_conv.get("source") == "rpc" else "metadata_only"
         else:
             result["status"] = "kept"
-        state["last_fingerprint"] = before["fingerprint"]
+        state["last_fingerprint"] = after["fingerprint"]
+        state["last_user_fingerprint"] = after["user_fingerprint"]
+        state["last_user_turn_count"] = after["user_turn_count"]
         atomic_json(path, state)
         audit(root, conversation_id, result)
         return result
