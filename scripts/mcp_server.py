@@ -378,61 +378,74 @@ class AgyTitleMcpServer:
                 transient_api_key = str(draft.get("api_key") or "").strip()
                 clear_api_key = bool(draft.get("clear_api_key"))
                 clean_draft = {k: v for k, v in draft.items() if k not in ("api_key", "clear_api_key")}
-                merged = agy_title.validate_config({**current, **clean_draft})
-                override = (
-                    SecretOverride(api_key=transient_api_key, ignore_stored=clear_api_key and not transient_api_key)
-                    if (transient_api_key or clear_api_key)
-                    else None
-                )
-                fresh_env_keys = probe_environment_keys(merged)
+                fresh_env_keys = probe_environment_keys(agy_title.redact_config_for_display(current))
                 fresh_secrets = describe_secrets(self.root)
-                readiness = validate_backend_readiness(merged, data_root=self.root, secret_override=override)
-                if not args.get("run_sample"):
+                try:
+                    merged = agy_title.validate_config({**current, **clean_draft})
+                    fresh_env_keys = probe_environment_keys(merged)
+                    override = (
+                        SecretOverride(api_key=transient_api_key, ignore_stored=clear_api_key and not transient_api_key)
+                        if (transient_api_key or clear_api_key)
+                        else None
+                    )
+                    readiness = validate_backend_readiness(merged, data_root=self.root, secret_override=override)
+                    if not args.get("run_sample"):
+                        return {
+                            "content": [{"type": "text", "text": readiness["detail"]}],
+                            "structuredContent": {
+                                "ok": True,
+                                "mode": "check",
+                                "readiness": readiness,
+                                "env_keys": fresh_env_keys,
+                                "stored_secrets": fresh_secrets,
+                            },
+                        }
+                    started = time.monotonic()
+                    rpc_client = None
+                    if merged.get("provider") == "agy":
+                        rpc_client = LanguageServerClient.discover(resolve_antigravity_home())
+                    with usage_scope(self.root, "settings_test", "settings-panel"):
+                        candidate, usage = generate_title(
+                            merged,
+                            _default_test_context(merged),
+                            self.plugin_root,
+                            rpc_client=rpc_client,
+                            secret_override=override,
+                        )
+                    candidate = agy_title.validate_candidate(candidate, "New Conversation")
+                    elapsed_ms = int((time.monotonic() - started) * 1000)
+                    executed_model = str((usage or {}).get("executed_model") or "")
+                    exec_note = f" [实际执行模型: {executed_model}]" if executed_model else ""
                     return {
-                        "content": [{"type": "text", "text": readiness["detail"]}],
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": f"模型试跑成功（{elapsed_ms} ms）{exec_note}：{candidate.get('title') or candidate.get('action')}",
+                            }
+                        ],
                         "structuredContent": {
                             "ok": True,
-                            "mode": "check",
+                            "mode": "sample",
                             "readiness": readiness,
+                            "candidate": candidate,
+                            "usage": usage,
+                            "executed_model": executed_model,
+                            "elapsed_ms": elapsed_ms,
                             "env_keys": fresh_env_keys,
                             "stored_secrets": fresh_secrets,
                         },
                     }
-                started = time.monotonic()
-                rpc_client = None
-                if merged.get("provider") == "agy":
-                    rpc_client = LanguageServerClient.discover(resolve_antigravity_home())
-                with usage_scope(self.root, "settings_test", "settings-panel"):
-                    candidate, usage = generate_title(
-                        merged,
-                        _default_test_context(merged),
-                        self.plugin_root,
-                        rpc_client=rpc_client,
-                        secret_override=override,
-                    )
-                candidate = agy_title.validate_candidate(candidate, "New Conversation")
-                elapsed_ms = int((time.monotonic() - started) * 1000)
-                executed_model = str((usage or {}).get("executed_model") or "")
-                exec_note = f" [实际执行模型: {executed_model}]" if executed_model else ""
-                return {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": f"模型试跑成功（{elapsed_ms} ms）{exec_note}：{candidate.get('title') or candidate.get('action')}",
-                        }
-                    ],
-                    "structuredContent": {
-                        "ok": True,
-                        "mode": "sample",
-                        "readiness": readiness,
-                        "candidate": candidate,
-                        "usage": usage,
-                        "executed_model": executed_model,
-                        "elapsed_ms": elapsed_ms,
-                        "env_keys": fresh_env_keys,
-                        "stored_secrets": fresh_secrets,
-                    },
-                }
+                except Exception as exc:
+                    return {
+                        "isError": True,
+                        "content": [{"type": "text", "text": str(exc)}],
+                        "structuredContent": {
+                            "ok": False,
+                            "error": str(exc),
+                            "env_keys": fresh_env_keys,
+                            "stored_secrets": fresh_secrets,
+                        },
+                    }
 
             raise ValueError(f"未知工具: {name}")
         except Exception as exc:

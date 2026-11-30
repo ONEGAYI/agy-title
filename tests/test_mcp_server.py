@@ -210,7 +210,7 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 self.assertIn("stored_secrets", ready_resp["structuredContent"])
                 self.assertNotIn(raw_go_key, json.dumps(ready_resp, ensure_ascii=False))
 
-                # 3) 清除密钥后不再处于已保存状态
+                # 3) 清除密钥后不再处于已保存状态，且失败试跑同样回传最新 env_keys / stored_secrets
                 clear_resp = server.call_tool(
                     "app_save_config",
                     {
@@ -223,6 +223,22 @@ class TestMcpServerAndPanel(unittest.TestCase):
                 )
                 self.assertFalse(clear_resp.get("isError"))
                 self.assertFalse(clear_resp["structuredContent"]["stored_secrets"]["opencode"]["configured"])
+
+                fail_test = server.call_tool(
+                    "app_test_model",
+                    {
+                        "draft_config": {
+                            "provider": "opencode",
+                            "model": "opencode-go/deepseek-v4.1-flash",
+                            "api_key_env": "MISSING_TEST_KEY_FOR_REFRESH",
+                        },
+                        "run_sample": False,
+                    },
+                )
+                self.assertTrue(fail_test.get("isError"))
+                self.assertIn("env_keys", fail_test["structuredContent"])
+                self.assertIn("MISSING_TEST_KEY_FOR_REFRESH", fail_test["structuredContent"]["env_keys"])
+                self.assertIn("stored_secrets", fail_test["structuredContent"])
 
                 # 4) 往 api_key_env 误填明文 API Key 必须被拦截且不写入 config.json
                 bad_save = server.call_tool(

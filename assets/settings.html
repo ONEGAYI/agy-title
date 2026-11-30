@@ -1954,7 +1954,9 @@
         const errText = (res.structuredContent && res.structuredContent.error)
           || (Array.isArray(res.content) && res.content[0] && res.content[0].text)
           || "工具执行失败";
-        throw new Error(String(errText));
+        const err = new Error(String(errText));
+        err.structuredContent = res.structuredContent || null;
+        throw err;
       }
       return res || {};
     }
@@ -3124,6 +3126,21 @@
       }
     });
 
+    const applyFreshProbeState = (sc) => {
+      if (!sc || !state.dashboard || (!sc.env_keys && !sc.stored_secrets)) return;
+      if (sc.env_keys) state.dashboard.env_keys = sc.env_keys;
+      if (sc.stored_secrets) state.dashboard.stored_secrets = sc.stored_secrets;
+      renderDoctorAndUsage();
+      if (state.draft) {
+        updateSecretStatusUi(state.draft.provider);
+        if (state.draft.provider === "opencode") {
+          updateEnvStatusLabel("ocKeyStatus", state.draft.api_key_env);
+        } else if (state.draft.provider !== "agy") {
+          updateEnvStatusLabel("directKeyStatus", state.draft.api_key_env || defaultDirectEnvFor(state.draft.provider));
+        }
+      }
+    };
+
     const runModelTest = async (runSample) => {
       try {
         readFormIntoDraft(true);
@@ -3145,19 +3162,7 @@
           run_sample: runSample,
         });
         const sc = res.structuredContent || {};
-        if (state.dashboard && (sc.env_keys || sc.stored_secrets)) {
-          if (sc.env_keys) state.dashboard.env_keys = sc.env_keys;
-          if (sc.stored_secrets) state.dashboard.stored_secrets = sc.stored_secrets;
-          renderDoctorAndUsage();
-          if (state.draft) {
-            updateSecretStatusUi(state.draft.provider);
-            if (state.draft.provider === "opencode") {
-              updateEnvStatusLabel("ocKeyStatus", state.draft.api_key_env);
-            } else if (state.draft.provider !== "agy") {
-              updateEnvStatusLabel("directKeyStatus", state.draft.api_key_env || defaultDirectEnvFor(state.draft.provider));
-            }
-          }
-        }
+        applyFreshProbeState(sc);
         if (runSample) {
           const cand = sc.candidate || {};
           const tok = (sc.usage && sc.usage.total_tokens) ? ` · ${sc.usage.total_tokens} tokens` : "";
@@ -3171,6 +3176,9 @@
           showBanner("testResultBox", `校验通过：${(sc.readiness && sc.readiness.detail) || "就绪"}`, "ok");
         }
       } catch (err) {
+        if (err && err.structuredContent) {
+          applyFreshProbeState(err.structuredContent);
+        }
         showBanner("testResultBox", `测试失败：${err.message}`, "err");
       } finally {
         $("checkDraftBtn").disabled = false;
