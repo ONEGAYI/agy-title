@@ -13,7 +13,12 @@ AI 对话越聊越多，侧边栏很快就会堆满「继续修改」「确认�
 - **不用想**：每轮对话结束读取最近 3～5 轮内容，自动整理为「**类别 emoji + 对象｜目标**」结构化标题。
 - **不打扰**：`Stop` Hook 触发后立即在后台静默运行，不抢占输入焦点，也不阻塞你接着发下一条消息。
 - **听你的**：一旦检测到你在侧边栏手动改过标题，插件会自动锁定，后续对话结束不再覆盖你的名称。
-- **模型随你挑**：默认复用本机 Antigravity 登录态（零外部 API Key），也支持 OpenCode 配置直连与 Gemini / OpenAI 兼容端点。
+- **模型随你挑**：支持 OpenCode 配置直连与 Gemini / OpenAI 兼容端点（**强烈推荐**，纯无状态低耗），也内置本机 Antigravity 临时会话作为零外部 Key 兜底。
+
+> [!WARNING]
+> **强烈建议优先使用第三方直连后端（`opencode` / `gemini` / `openai_compat`），而非长期依赖默认 `agy` 内置模式**：
+> - `provider: "agy"` 通过本机 `ConversationService/CreateConversation` 启动普通临时会话，宿主会自动注入默认系统提示词、内置工具/MCP 与技能索引，以及你的全局 `AGENTS.md` 和插件规则；实测单次命名输入往往达到 **1.5 万～2.5 万+ tokens**（且单轮临时会话难以命中前缀缓存），并计入 Antigravity 账号配额。
+> - 改用 `opencode`、`gemini` 或 `openai_compat` 直连第三方轻量模型时，仅发送命名规则与最近几轮对话摘要（单次约 **1.5k～3k tokens**），**完全不带入用户规则或宿主上下文，也不消耗 AGY 订阅配额**。
 
 ## 命名效果示例
 
@@ -34,15 +39,15 @@ AI 对话越聊越多，侧边栏很快就会堆满「继续修改」「确认�
 
 ![核心架构与持久化闭环](docs/images/architecture-flow.png)
 
-1. **非阻塞异步后台执行**：Antigravity 的 `hooks.json` 目前仅支持同步 `command` Hook。`agy-title` 的 `hook` 入口在过滤无效事件与防递归标记后，立即派生**脱离终端的后台 Worker 进程**并向宿主返回 `{}`，不阻塞下一轮对话。
+1. **非阻塞异步后台执行 + 用户消息差异门控**：Antigravity 的 `hooks.json` 目前仅支持同步 `command` Hook。`agy-title` 的 `hook` 入口在过滤无效事件与防递归标记后，立即派生**脱离终端的后台 Worker 进程**并向宿主返回 `{}`，不阻塞下一轮对话；Worker 会先比对本次与上次处理时的**用户消息差异（`user_fingerprint`）**，仅在检测到新增或变化的用户消息时才进入命名，跳过仅由后台任务、子代理唤醒或助手续写触发的冗余 Stop。
 2. **官方本地 RPC 实时持久化与自动发现**：
    - `Stop` Hook 进程不带 `ANTIGRAVITY_LS_ADDRESS` 环境变量，因此 `agy_adapter.py` 支持从环境变量**或**自动扫描 `~/.gemini/antigravity/daemon/hub_*.json`（校验进程存活与 `/healthz`）连接运行中的 Language Server。
    - 改名通过 `product.v1.ConversationService/UpdateConversation` 更新 `annotations.title`，侧边栏**即时刷新**且同步持久化至 `annotations/*.pbtxt` 与 `conversation_summaries.db`，不会被宿主内存回写覆盖。
    - 首轮尚无基线期间，若宿主自带异步摘要器刚好抢先填充普通标题，插件会自动重算一次而不丢失首轮命名；建立基线后检测到用户在 UI 手动改名则自动锁定（`manual_title`）。
 3. **三类独立命名模型后端**（`provider`）：
-   - `agy`（**默认，零外部 Key**）：通过 `ConversationService` 创建带防递归标签（`agy-title-worker`）的临时会话调用 Antigravity 模型，读回 JSON 与 token 用量后在 `finally` 中 `DeleteConversation` 彻底删除；支持通过 Language Server `GetUserStatus` 实时列出本机真实可用模型（如 `gemini-3.8-flash-low`、`gemini-4-carbon-low` 等 `modelId`）供选择，同时兼容内置 `flash_lite`（实测路由至 `gemini-3.5-flash-lite`）；若安装了 `agy` CLI 也可切换 `--agy-mode cli`。
-   - `opencode`（**OpenCode 请求体/请求头直连**）：按 OpenCode（`User-Agent: opencode/<version>` 及自定义头）请求规范直连中转站或模型网关；支持自动读取本机 `~/.config/opencode/opencode.json(c)` 中的 `small_model`、`provider` 配置、`{env:VAR}` 与 `auth.json`，兼容 `chat_completions`（`@ai-sdk/openai-compatible`）、`responses`（`@ai-sdk/openai`）、`anthropic`（`@ai-sdk/anthropic`）与 `google`（`@ai-sdk/google`）四种请求体格式。
-   - `gemini` / `openai_compat`（**直连标准 API**）：纯标准库 HTTP 直连 Google Gemini API 或任意 OpenAI 兼容端点。
+   - `opencode`（**推荐 · OpenCode 请求体/请求头直连**）：纯无状态 HTTP 请求，不注入任何宿主或全局规则上下文；按 OpenCode（`User-Agent: opencode/<version>` 及自定义头）请求规范直连中转站或模型网关；支持自动读取本机 `~/.config/opencode/opencode.json(c)` 中的 `small_model`、`provider` 配置、`{env:VAR}` 与 `auth.json`，兼容 `chat_completions`（`@ai-sdk/openai-compatible`）、`responses`（`@ai-sdk/openai`）、`anthropic`（`@ai-sdk/anthropic`）与 `google`（`@ai-sdk/google`）四种请求体格式。
+   - `gemini` / `openai_compat`（**推荐 · 直连标准 API**）：纯标准库 HTTP 直连 Google Gemini API 或任意 OpenAI 兼容端点（DeepSeek / OpenAI / 中转站 / Ollama 等），仅传输命名规则与最近轮次摘要（约 1.5k～3k tokens），不占 Antigravity 配额。
+   - `agy`（**零配置兜底 · 注意上下文高消耗**）：免外部 API Key，通过 `ConversationService` 创建带防递归标签（`agy-title-worker`）的临时会话调用 Antigravity 模型并在 `finally` 中 `DeleteConversation` 删除；**但宿主会按标准全局会话注入系统提示、工具/技能索引及全局 `AGENTS.md`，单次输入通常达 1.5 万～2.5 万+ tokens 且占用 AGY 额度**，仅建议体验尝鲜或无外部 Key 时临时使用。支持通过 `GetUserStatus` 实时列出本机真实可用模型，兼容内置 `flash_lite`（实测路由至 `gemini-3.5-flash-lite`），也可切换 `--agy-mode cli`。
 
 ## 快速安装与使用
 
@@ -90,18 +95,19 @@ py -3 -X utf8 scripts/agy_title.py install
 ### 3. 通过 CLI 选择或切换模型后端
 
 ```powershell
-# 默认：AGY 内置 flash_lite（免配置外部 API Key）
-py -3 -X utf8 scripts/agy_title.py configure --provider agy --model flash_lite
-
-# 切换为 OpenCode 请求体直连（自动继承 opencode.json 的 small_model，例如 deepseek/deepseek-v4-flash）
+# 推荐：OpenCode 请求体直连（无宿主上下文、不占 AGY 额度；自动继承 opencode.json 的 small_model）
 py -3 -X utf8 scripts/agy_title.py configure --provider opencode --model auto
 
 # 显式指定 OpenCode 协议与低推理开销
 py -3 -X utf8 scripts/agy_title.py configure --provider opencode --model deepseek/deepseek-v4-flash --opencode-wire-api chat_completions --reasoning-effort low
 
-# 切换为直连 Gemini 或 OpenAI 兼容 API
+# 推荐：直连 Gemini 或 OpenAI 兼容 API（无宿主上下文、不占 AGY 额度）
 py -3 -X utf8 scripts/agy_title.py configure --provider gemini --model gemini-2.5-flash-lite
+py -3 -X utf8 scripts/agy_title.py configure --provider openai_compat --base-url https://api.deepseek.com --model deepseek-chat --api-key-env DEEPSEEK_API_KEY
 py -3 -X utf8 scripts/agy_title.py configure --provider openai_compat --base-url https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY
+
+# 零配置兜底：AGY 内置 flash_lite（注意：会带入默认系统与全局 AGENTS.md 上下文，单次消耗较高）
+py -3 -X utf8 scripts/agy_title.py configure --provider agy --model flash_lite
 ```
 
 ### 4. 运行自检与日常控制

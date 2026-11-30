@@ -1223,6 +1223,65 @@
   .banner.err { background: var(--ui-err-bg); color: var(--ui-err-ink); border-color: var(--ui-err-border); }
   .banner.info { background: var(--ui-info-bg); color: var(--ui-info-ink); border-color: var(--ui-border); }
 
+  /* 高消耗提示卡片（复用暖木瓜/暖铜告警语义变量） */
+  .warn-callout {
+    padding: 11px 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--ui-warn-border);
+    border-left: 3.5px solid var(--bronze-deep);
+    background: var(--ui-warn-bg);
+    color: var(--ui-warn-ink);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .warn-callout-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+  .warn-callout-title svg {
+    flex-shrink: 0;
+  }
+  .warn-callout-desc {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--ui-warn-ink);
+  }
+  .warn-callout-desc code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--ui-bg-card);
+    border: 1px solid var(--ui-border-soft);
+  }
+  .warn-callout-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .warn-action-btn {
+    border: 1px solid var(--ui-warn-border);
+    background: var(--ui-bg-card);
+    color: var(--ui-warn-ink);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .warn-action-btn:hover {
+    background: var(--ui-chip-hover-bg);
+    border-color: var(--bronze-deep);
+  }
+
   .line-wobble {
     --uib-size: 86px;
     --uib-speed: 1.45s;
@@ -1415,7 +1474,7 @@
       <div class="switch-row">
         <div>
           <div class="card-title">自动维护会话标题</div>
-          <div class="card-desc">每轮对话结束后，通过后台 Worker 读取最近轮次并以「类别 emoji + 对象｜目标」实时更新标题。</div>
+          <div class="card-desc">会话结束且检测到新增用户消息时，通过后台 Worker 读取最近轮次并以「类别 emoji + 对象｜目标」实时更新标题。</div>
         </div>
         <button id="enabledToggle" class="ui-switch on" type="button" role="switch" aria-checked="true" aria-label="切换自动命名">
           <span class="slider">
@@ -1450,8 +1509,8 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2L12 2Z"/></svg>
             </span>
             <div class="seg-text">
-              <span class="seg-name">AGY 内置模型（默认）</span>
-              <span class="seg-hint">零外部 Key，调用后自动清理临时会话</span>
+              <span class="seg-name">AGY 内置模型（零配置兜底）</span>
+              <span class="seg-hint">免外部 Key，但会带入宿主默认与全局规则上下文（消耗较高）</span>
             </div>
           </div>
           <span class="seg-radio" aria-hidden="true"></span>
@@ -1463,8 +1522,8 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
             </span>
             <div class="seg-text">
-              <span class="seg-name">OpenCode 请求体直连</span>
-              <span class="seg-hint">自动读取 opencode.json 与 small_model</span>
+              <span class="seg-name">OpenCode 请求体直连（推荐）</span>
+              <span class="seg-hint">无宿主上下文、不占 AGY 额度，自动读取 opencode.json</span>
             </div>
           </div>
           <span class="seg-radio" aria-hidden="true"></span>
@@ -1476,8 +1535,8 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 19 9 12 22 5 9 12 2"/></svg>
             </span>
             <div class="seg-text">
-              <span class="seg-name">Gemini 原生 API</span>
-              <span class="seg-hint">直连 Google Gemini generateContent</span>
+              <span class="seg-name">Gemini 原生 API（推荐）</span>
+              <span class="seg-hint">无宿主上下文、仅传摘要，直连 Google Gemini API</span>
             </div>
           </div>
           <span class="seg-radio" aria-hidden="true"></span>
@@ -1489,8 +1548,8 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
             </span>
             <div class="seg-text">
-              <span class="seg-name">OpenAI 兼容 API</span>
-              <span class="seg-hint">直连 OpenAI / DeepSeek / 中转站 / Ollama</span>
+              <span class="seg-name">OpenAI 兼容 API（推荐）</span>
+              <span class="seg-hint">无宿主上下文，直连 DeepSeek / OpenAI / 中转站 / Ollama</span>
             </div>
           </div>
           <span class="seg-radio" aria-hidden="true"></span>
@@ -1504,6 +1563,22 @@
 
       <!-- AGY 内置配置区 -->
       <div id="secAgy" class="subcard">
+        <div id="agyContextWarning" class="warn-callout" role="alert">
+          <div class="warn-callout-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+              <line x1="12" y1="9" x2="12" y2="13"/>
+              <line x1="12" y1="17" x2="12.01" y2="17"/>
+            </svg>
+            <span>高消耗警告：AGY 内置模式会带入默认系统与用户全局上下文</span>
+          </div>
+          <div class="warn-callout-desc">
+            该模式通过临时会话调用内置模型，宿主会自动注入系统提示词、工具/MCP 与技能清单，以及全局 <code>AGENTS.md</code> 和插件规则（单次通常消耗约 <strong>1.5 万～2.5 万+ input tokens</strong> 且单轮临时会话难以命中缓存），同时占用 Antigravity 账号配额。日常使用<strong>强烈建议改用第三方直连方式</strong>（OpenCode / Gemini 原生 API / OpenAI 兼容 API）：仅发送命名规则与最近轮次摘要（约 1.5k～3k tokens），不注入任何用户或宿主上下文。
+          </div>
+          <div class="warn-callout-actions">
+            <button id="agySwitchThirdPartyBtn" class="warn-action-btn" type="button">切换到推荐的第三方直连</button>
+          </div>
+        </div>
         <div class="card-head">
           <div>
             <div class="card-title">AGY 内置模型与本机真实模型列表</div>
@@ -1722,6 +1797,7 @@
     </div>
     <div class="card">
       <div class="card-title">独立命名模型用量账本</div>
+      <div id="usageAgyHint" class="banner warn hidden"></div>
       <div id="usageStats" class="conv-list"></div>
     </div>
   </section>
@@ -2497,7 +2573,52 @@
       ocPresets.appendChild(btn);
     }
 
+    const switchBtn = $("agySwitchThirdPartyBtn");
+    if (switchBtn) {
+      const target = recommendThirdPartyProvider(dash);
+      switchBtn.dataset.targetProvider = target.provider;
+      switchBtn.textContent = target.label;
+    }
+
     renderDoctorAndUsage();
+  }
+
+  function recommendThirdPartyProvider(dash) {
+    const oc = (dash && dash.opencode_env) || {};
+    const keys = (dash && dash.env_keys) || {};
+    const ocReady = Array.isArray(oc.providers) && oc.providers.some((p) => p && p.api_key_configured);
+    if (ocReady && (oc.small_model || oc.default_model || (oc.suggested_models || []).length)) {
+      const modelHint = oc.small_model || oc.default_model || oc.suggested_models[0];
+      return {
+        provider: "opencode",
+        label: `一键切到 OpenCode 直连（已检测到 ${modelHint}）`,
+      };
+    }
+    if (keys.GEMINI_API_KEY || keys.GOOGLE_API_KEY) {
+      return {
+        provider: "gemini",
+        label: "一键切到 Gemini 原生 API（已检测到凭证）",
+      };
+    }
+    return {
+      provider: "openai_compat",
+      label: "切换到 OpenAI 兼容 / 第三方直连",
+    };
+  }
+
+  function switchProvider(nextP) {
+    if (!state.draft || !nextP || nextP === state.draft.provider) return;
+    state.draft.provider = nextP;
+    state.draft.model = defaultModelFor(nextP);
+    state.draft.base_url = null;
+    state.draft.api_key_env = null;
+    state.draft.opencode_wire_api = "auto";
+    resetAgyPickerUi();
+    renderAgyPicker();
+    showBanner("testResultBox", "");
+    markDirty();
+    syncDraftToForm();
+    bridge.reportSize();
   }
 
   function renderDoctorAndUsage() {
@@ -2531,6 +2652,17 @@
     const usage = dash.usage || {};
     const byModel = usage.by_model || {};
     const entries = Object.entries(byModel);
+    const hasAgyUsage = (dash.config && dash.config.provider === "agy")
+      || entries.some(([k]) => k.includes(":agy/"));
+    if (hasAgyUsage) {
+      showBanner(
+        "usageAgyHint",
+        "提示：AGY 内置模式（agy/*）单次请求会带入宿主系统提示词、工具/技能索引及全局 AGENTS.md，输入 token 远高于无状态 API；日常建议在「模型设置」切换为 OpenCode / Gemini / OpenAI 兼容直连以大幅降耗且不占 AGY 额度。",
+        "warn"
+      );
+    } else {
+      showBanner("usageAgyHint", "");
+    }
     if (!entries.length) {
       $("usageStats").innerHTML = `<div class="empty-state">暂无独立命名模型调用记录。开启自动命名并完成对话后，这里将累计 Token 与调用次数。</div>`;
     } else {
@@ -2645,22 +2777,17 @@
 
     document.querySelectorAll("#providerGrid .seg-card").forEach((card) => {
       card.addEventListener("click", () => {
-        if (!state.draft) return;
-        const nextP = card.dataset.provider;
-        if (nextP !== state.draft.provider) {
-          state.draft.provider = nextP;
-          state.draft.model = defaultModelFor(nextP);
-          state.draft.base_url = null;
-          state.draft.api_key_env = null;
-          state.draft.opencode_wire_api = "auto";
-          resetAgyPickerUi();
-          renderAgyPicker();
-          showBanner("testResultBox", "");
-          markDirty();
-          syncDraftToForm();
-        }
+        switchProvider(card.dataset.provider);
       });
     });
+
+    const switchThirdPartyBtn = $("agySwitchThirdPartyBtn");
+    if (switchThirdPartyBtn) {
+      switchThirdPartyBtn.addEventListener("click", () => {
+        const target = switchThirdPartyBtn.dataset.targetProvider || "openai_compat";
+        switchProvider(target);
+      });
+    }
 
     $("agyPickerTrigger").addEventListener("click", () => {
       openAgyPicker(!state.pickerOpen);

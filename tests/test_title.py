@@ -357,6 +357,137 @@ class TestTitleLogic(unittest.TestCase):
             self.assertEqual(rows[0]["error_type"], "RuntimeError")
             self.assertEqual(rows[0]["error"], "boom")
 
+    def test_stop_without_new_user_message_skips_model_and_preserves_confirmation_and_unlock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
+            config = dict(agy_title.DEFAULTS)
+            conv = {
+                "id": cid,
+                "name": "Initial",
+                "cwd": "/repo/app",
+                "turns": [
+                    {
+                        "id": "10",
+                        "messages": [
+                            {"role": "user", "text": "排查支付回调超时问题"},
+                            {"role": "assistant", "text": "开始排查中"},
+                        ],
+                    }
+                ],
+                "is_subagent": False,
+            }
+            backend = FakeBackend({cid: conv})
+            calls = []
+
+            def gen(ctx):
+                calls.append(ctx)
+                if len(calls) == 1:
+                    return {"action": "rename", "title": "🧩 支付回调｜超时排查", "reason": "首轮明确"}, {"total_tokens": 10}
+                return {"action": "rename", "title": "🧩 支付回调｜超时修复与回归", "reason": "目标演进"}, {"total_tokens": 12}
+
+            res1 = agy_title.process_conversation(backend, gen, cid, root, config, apply=True)
+            self.assertEqual(res1["status"], "renamed")
+            self.assertEqual(len(calls), 1)
+
+            # 模拟后台任务/子代理唤醒导致同一 turn 追加多条 assistant 消息且 step id 递增，但无新用户消息
+            conv["turns"][0]["id"] = "42"
+            conv["turns"][0]["messages"].append({"role": "assistant", "text": "子代理已完成日志采样"})
+            res2 = agy_title.process_conversation(
+                backend,
+                lambda ctx: self.fail("无新用户消息时不应调用模型"),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res2["status"], "no_new_user_message")
+            self.assertEqual(res2["title"], "🧩 支付回调｜超时排查")
+            self.assertEqual(len(calls), 1)
+
+            # 即使上一轮 id 与 assistant 已漂移，新来一条纯确认用户消息时 confirmation_only 仍应正常跳过
+            conv["turns"].append({"id": "45", "messages": [{"role": "user", "text": "好的"}]})
+            res3 = agy_title.process_conversation(
+                backend,
+                lambda ctx: self.fail("纯确认回复不应调用模型"),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res3["status"], "kept")
+            self.assertEqual(res3.get("skip_reason"), "confirmation_only")
+            self.assertEqual(len(calls), 1)
+
+            # 确认语之后再发生后台唤醒，仍因无新用户消息跳过
+            conv["turns"][-1]["id"] = "49"
+            conv["turns"][-1]["messages"].append({"role": "assistant", "text": "继续推进"})
+            res4 = agy_title.process_conversation(
+                backend,
+                lambda ctx: self.fail("确认语后无新用户消息不应调用模型"),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res4["status"], "no_new_user_message")
+            self.assertEqual(len(calls), 1)
+
+            # 用户发出新的实质消息时应进入命名
+            conv["turns"].append({"id": "52", "messages": [{"role": "user", "text": "修复超时并补充回归测试"}]})
+            res5 = agy_title.process_conversation(backend, gen, cid, root, config, apply=True)
+            self.assertEqual(res5["status"], "renamed")
+            self.assertEqual(res5["title"], "🧩 支付回调｜超时修复与回归")
+            self.assertEqual(len(calls), 2)
+
+            # unlock 必须清掉用户消息指纹，允许在无新用户消息时重新评估
+            agy_title.set_conversation_lock(root, backend, cid, locked=True)
+            agy_title.set_conversation_lock(root, backend, cid, locked=False)
+            res6 = agy_title.process_conversation(
+                backend,
+                lambda ctx: ({"action": "keep", "title": "", "reason": "解锁重评"}, {"total_tokens": 5}),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res6["status"], "kept")
+
+    def test_assistant_update_during_model_call_not_stale_while_new_user_is_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
+            config = dict(agy_title.DEFAULTS)
+            conv = {
+                "id": cid,
+                "name": "Initial",
+                "cwd": "/repo/app",
+                "turns": [{"id": "1", "messages": [{"role": "user", "text": "排查告警风暴"}]}],
+                "is_subagent": False,
+            }
+            backend = FakeBackend({cid: conv})
+
+            def gen_assistant_race(ctx):
+                # 模型运行期间仅追加了 assistant 回复，无新用户消息，不应判定为 stale_result
+                conv["turns"][0]["id"] = "9"
+                conv["turns"][0]["messages"].append({"role": "assistant", "text": "后台补充输出"})
+                return {"action": "rename", "title": "🧩 告警风暴｜根因排查", "reason": "ok"}, {"total_tokens": 10}
+
+            res1 = agy_title.process_conversation(backend, gen_assistant_race, cid, root, config, apply=True)
+            self.assertEqual(res1["status"], "renamed")
+            self.assertEqual(conv["name"], "🧩 告警风暴｜根因排查")
+
+            # 模型运行期间用户真的发了新消息，仍应返回 stale_result 避免旧结果覆盖
+            conv["turns"].append({"id": "12", "messages": [{"role": "user", "text": "加上限流策略"}]})
+
+            def gen_user_race(ctx):
+                conv["turns"].append({"id": "15", "messages": [{"role": "user", "text": "顺便改写文档"}]})
+                return {"action": "rename", "title": "🧩 告警风暴｜限流策略", "reason": "ok"}, {"total_tokens": 10}
+
+            res2 = agy_title.process_conversation(backend, gen_user_race, cid, root, config, apply=True)
+            self.assertEqual(res2["status"], "stale_result")
+            self.assertEqual(conv["name"], "🧩 告警风暴｜根因排查")
+
 
 if __name__ == "__main__":
     unittest.main()
