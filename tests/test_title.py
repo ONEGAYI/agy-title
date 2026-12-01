@@ -488,6 +488,293 @@ class TestTitleLogic(unittest.TestCase):
             self.assertEqual(res2["status"], "stale_result")
             self.assertEqual(conv["name"], "🧩 告警风暴｜根因排查")
 
+    @staticmethod
+    def _make_conflict_convs(
+        cid: str,
+        *,
+        name: str = "Initial",
+        text: str = "排查支付回调问题",
+        other_cid: str = "e2183411-8fd5-4a8b-8691-22266b2efdbb",
+        other_title: str = "🧩 支付回调｜异常排查",
+    ) -> dict[str, dict]:
+        return {
+            cid: {
+                "id": cid,
+                "name": name,
+                "cwd": "/repo/app",
+                "project_id": "proj-1",
+                "turns": [{"id": "1", "messages": [{"role": "user", "text": text}]}],
+                "is_subagent": False,
+            },
+            other_cid: {
+                "id": other_cid,
+                "name": other_title,
+                "cwd": "/repo/app",
+                "project_id": "proj-1",
+                "turns": [],
+                "is_subagent": False,
+            },
+        }
+
+    def test_ambiguous_title_records_user_fingerprint_and_preserves_retry_and_new_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cid = "d2183411-8fd5-4a8b-8691-22266b2efdba"
+            config = dict(agy_title.DEFAULTS)
+            convs = self._make_conflict_convs(cid)
+            backend = FakeBackend(convs)
+            calls = []
+
+            def gen_always_conflict(ctx):
+                calls.append(ctx)
+                return (
+                    {"action": "rename", "title": "🧩 支付回调｜异常排查", "reason": "dup"},
+                    {"input_tokens": 50, "output_tokens": 10, "total_tokens": 60, "executed_model": "fake-m"},
+                )
+
+            # 预览模式（apply=False）撞名不得写入状态或审计日志
+            preview_res = agy_title.process_conversation(backend, gen_always_conflict, cid, root, config, apply=False)
+            self.assertEqual(preview_res["status"], "ambiguous_title")
+            self.assertEqual(preview_res["title"], "Initial")
+            self.assertEqual(set(preview_res), {"status", "title", "usage"})
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(agy_title.state_path(root, cid).exists())
+            self.assertFalse((root / "logs" / f"{cid}.jsonl").exists())
+
+            # 正式应用（apply=True）两次撞名应记录本轮用户指纹并写入审计日志
+            res1 = agy_title.process_conversation(backend, gen_always_conflict, cid, root, config, apply=True)
+            self.assertEqual(res1["status"], "ambiguous_title")
+            self.assertEqual(res1["title"], "Initial")
+            self.assertEqual(set(res1), {"status", "title", "usage"})
+            self.assertEqual(res1["usage"]["total_tokens"], 120)
+            self.assertEqual(res1["usage"]["executed_model"], "fake-m")
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(convs[cid]["name"], "Initial")
+
+            saved_state = agy_title.read_json(agy_title.state_path(root, cid))
+            self.assertTrue(saved_state.get("last_user_fingerprint"))
+            self.assertEqual(saved_state.get("last_user_turn_count"), 1)
+            log_rows = [
+                json.loads(line)
+                for line in (root / "logs" / f"{cid}.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(log_rows[-1]["status"], "ambiguous_title")
+
+            # 下一次仅追加助手消息的 Stop 不应再次调用模型
+            convs[cid]["turns"][0]["id"] = "9"
+            convs[cid]["turns"][0]["messages"].append({"role": "assistant", "text": "已完成初步日志扫描"})
+            res2 = agy_title.process_conversation(
+                backend,
+                lambda ctx: self.fail("撞名后纯助手追加 Stop 不应再次调用模型"),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res2["status"], "no_new_user_message")
+            self.assertEqual(res2["title"], "Initial")
+            self.assertEqual(len(calls), 4)
+
+            # 新用户消息进来时若模型超时，不写入新指纹，后续仍可重试并成功改名
+            convs[cid]["turns"].append({"id": "12", "messages": [{"role": "user", "text": "改查微信回调验签失败"}]})
+
+            def gen_timeout(ctx):
+                calls.append(ctx)
+                raise TimeoutError("model timed out")
+
+            with self.assertRaises(TimeoutError):
+                agy_title.process_conversation(backend, gen_timeout, cid, root, config, apply=True)
+            self.assertEqual(len(calls), 5)
+
+            # 超时后即使只有助手追加消息，因为新用户消息尚未成功处理，仍应允许重试
+            convs[cid]["turns"][-1]["id"] = "15"
+            convs[cid]["turns"][-1]["messages"].append({"role": "assistant", "text": "重试检查验签逻辑"})
+            res3 = agy_title.process_conversation(
+                backend,
+                lambda ctx: (
+                    calls.append(ctx) or {"action": "rename", "title": "🧩 微信回调｜验签失败排查", "reason": "distinct"},
+                    {"total_tokens": 30},
+                ),
+                cid,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res3["status"], "renamed")
+            self.assertEqual(convs[cid]["name"], "🧩 微信回调｜验签失败排查")
+            self.assertEqual(len(calls), 6)
+
+    def test_ambiguous_title_respects_concurrent_user_message_and_host_summary_without_false_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = dict(agy_title.DEFAULTS)
+
+            # 场景 A：撞名推理期间有新用户消息进入，应返回 stale_result 且不落旧指纹
+            cid_a = "d2183411-8fd5-4a8b-8691-22266b2efdba"
+            convs_a = self._make_conflict_convs(cid_a, name="", text="排查支付回调")
+            backend_a = FakeBackend(convs_a)
+            a_calls = []
+
+            def gen_a_stale(ctx):
+                a_calls.append(ctx)
+                if len(a_calls) == 2:
+                    convs_a[cid_a]["turns"].append({"id": "2", "messages": [{"role": "user", "text": "补充退款对账"}]})
+                return {"action": "rename", "title": "🧩 支付回调｜异常排查", "reason": "dup"}, {}
+
+            res_a = agy_title.process_conversation(backend_a, gen_a_stale, cid_a, root, config, apply=True)
+            self.assertEqual(res_a["status"], "stale_result")
+            self.assertFalse(agy_title.state_path(root, cid_a).exists())
+
+            res_a2 = agy_title.process_conversation(
+                backend_a,
+                lambda ctx: ({"action": "rename", "title": "🧩 退款对账｜异常核对", "reason": "ok"}, {}),
+                cid_a,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res_a2["status"], "renamed")
+            self.assertEqual(convs_a[cid_a]["name"], "🧩 退款对账｜异常核对")
+
+            # 场景 B：未建基线（非空旧标题）撞名期间宿主异步改写为普通标题，不重算且不写入 last_seen_title
+            cid_b = "f2183411-8fd5-4a8b-8691-22266b2efdbc"
+            convs_b = self._make_conflict_convs(cid_b, name="Initial", text="排查支付回调")
+            backend_b = FakeBackend(convs_b)
+            b_calls = []
+
+            def gen_b_host_race(ctx):
+                b_calls.append(ctx)
+                if len(b_calls) == 1:
+                    convs_b[cid_b]["name"] = "支付回调排查"
+                return {"action": "rename", "title": "🧩 支付回调｜异常排查", "reason": "dup"}, {}
+
+            res_b1 = agy_title.process_conversation(backend_b, gen_b_host_race, cid_b, root, config, apply=True)
+            self.assertEqual(res_b1["status"], "ambiguous_title")
+            self.assertEqual(res_b1["title"], "支付回调排查")
+            self.assertEqual(len(b_calls), 2)
+            state_b = agy_title.read_json(agy_title.state_path(root, cid_b))
+            self.assertNotIn("last_seen_title", state_b)
+            self.assertTrue(state_b.get("last_user_fingerprint"))
+
+            # 纯助手追加跳过模型
+            convs_b[cid_b]["turns"][0]["id"] = "5"
+            convs_b[cid_b]["turns"][0]["messages"].append({"role": "assistant", "text": "处理中"})
+            res_b2 = agy_title.process_conversation(
+                backend_b,
+                lambda ctx: self.fail("纯助手追加不应调用模型"),
+                cid_b,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res_b2["status"], "no_new_user_message")
+
+            # 即使宿主后续再次微调普通标题，下一轮新用户消息也不应被误锁为 manual_title
+            convs_b[cid_b]["name"] = "支付回调排查（更新）"
+            convs_b[cid_b]["turns"].append({"id": "8", "messages": [{"role": "user", "text": "增加幂等校验"}]})
+            res_b3 = agy_title.process_conversation(
+                backend_b,
+                lambda ctx: ({"action": "rename", "title": "🧩 支付回调｜幂等校验补充", "reason": "ok"}, {}),
+                cid_b,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res_b3["status"], "renamed")
+            self.assertEqual(convs_b[cid_b]["name"], "🧩 支付回调｜幂等校验补充")
+
+            # 场景 C：已建基线后撞名期间用户手工改名，应识别为 manual_title 并自动锁定
+            cid_c = "a2183411-8fd5-4a8b-8691-22266b2efdbd"
+            convs_c = self._make_conflict_convs(cid_c, name="Initial", text="排查订单同步")
+            backend_c = FakeBackend(convs_c)
+            res_c0 = agy_title.process_conversation(
+                backend_c,
+                lambda ctx: ({"action": "rename", "title": "🧩 订单同步｜状态排查", "reason": "ok"}, {}),
+                cid_c,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res_c0["status"], "renamed")
+
+            convs_c[cid_c]["turns"].append({"id": "2", "messages": [{"role": "user", "text": "再查支付回调"}]})
+            c_calls = []
+
+            def gen_c_manual_race(ctx):
+                c_calls.append(ctx)
+                if len(c_calls) == 2:
+                    convs_c[cid_c]["name"] = "我的固定名称"
+                return {"action": "rename", "title": "🧩 支付回调｜异常排查", "reason": "dup"}, {}
+
+            res_c1 = agy_title.process_conversation(backend_c, gen_c_manual_race, cid_c, root, config, apply=True)
+            self.assertEqual(res_c1["status"], "manual_title")
+            self.assertEqual(res_c1["title"], "我的固定名称")
+            res_c2 = agy_title.process_conversation(
+                backend_c,
+                lambda ctx: self.fail("手工改名锁定后不应调用模型"),
+                cid_c,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res_c2["status"], "locked")
+
+            # 场景 D：未建基线撞名期间外部已改为合规标题，应返回 stale_result 且不落盘
+            cid_d = "b2183411-8fd5-4a8b-8691-22266b2efdbe"
+            convs_d = self._make_conflict_convs(cid_d, name="", text="排查支付回调")
+            backend_d = FakeBackend(convs_d)
+            d_calls = []
+
+            def gen_d_compliant_race(ctx):
+                d_calls.append(ctx)
+                if len(d_calls) == 2:
+                    convs_d[cid_d]["name"] = "🧩 支付回调｜外部已命名"
+                return {"action": "rename", "title": "🧩 支付回调｜异常排查", "reason": "dup"}, {}
+
+            res_d = agy_title.process_conversation(backend_d, gen_d_compliant_race, cid_d, root, config, apply=True)
+            self.assertEqual(res_d["status"], "stale_result")
+            self.assertFalse(agy_title.state_path(root, cid_d).exists())
+
+            # 场景 E：首轮空标题先因宿主异步普通标题触发重算，重算时两次撞名，不得把普通标题写成 last_seen_title
+            cid_e = "c2183411-8fd5-4a8b-8691-22266b2efdbf"
+            convs_e = self._make_conflict_convs(cid_e, name="", text="排查支付回调")
+            backend_e = FakeBackend(convs_e)
+            e_calls = []
+
+            def gen_e_recompute_then_ambiguous(ctx):
+                e_calls.append(ctx)
+                if len(e_calls) == 1:
+                    # 首次调用不撞名，但期间宿主补上普通标题触发重算
+                    convs_e[cid_e]["name"] = "支付回调普通摘要"
+                    return {"action": "rename", "title": "🧩 支付回调｜首轮临时名", "reason": "ok"}, {}
+                # 重算后两次均撞名
+                return {"action": "rename", "title": "🧩 支付回调｜异常排查", "reason": "dup"}, {}
+
+            res_e1 = agy_title.process_conversation(
+                backend_e, gen_e_recompute_then_ambiguous, cid_e, root, config, apply=True
+            )
+            self.assertEqual(res_e1["status"], "ambiguous_title")
+            self.assertEqual(res_e1["title"], "支付回调普通摘要")
+            self.assertEqual(len(e_calls), 3)
+            state_e = agy_title.read_json(agy_title.state_path(root, cid_e))
+            self.assertNotIn("last_seen_title", state_e)
+            self.assertTrue(state_e.get("last_user_fingerprint"))
+
+            # 宿主继续变动标题且用户发新消息时，仍应正常命名而不误锁
+            convs_e[cid_e]["name"] = "支付回调摘要更新"
+            convs_e[cid_e]["turns"].append({"id": "2", "messages": [{"role": "user", "text": "增加回调重试日志"}]})
+            res_e2 = agy_title.process_conversation(
+                backend_e,
+                lambda ctx: ({"action": "rename", "title": "🧩 支付回调｜重试日志补充", "reason": "ok"}, {}),
+                cid_e,
+                root,
+                config,
+                apply=True,
+            )
+            self.assertEqual(res_e2["status"], "renamed")
+            self.assertEqual(convs_e[cid_e]["name"], "🧩 支付回调｜重试日志补充")
+
 
 if __name__ == "__main__":
     unittest.main()

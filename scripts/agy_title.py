@@ -697,7 +697,7 @@ def _generate_candidate_once(
         candidate = validate_candidate(candidate, before["title"])
         total_usage = merge_usage(total_usage, retry_usage)
         if _has_title_conflict(root, conversation_id, candidate, before["scope_key"], backend, project_id):
-            return {"status": "ambiguous_title", "title": before["title"], "usage": total_usage}, {}, total_usage, skipped
+            return None, {"action": "ambiguous", "title": before["title"]}, total_usage, skipped
     return None, candidate, total_usage, skipped
 
 
@@ -775,9 +775,13 @@ def _process_conversation(
             if early_exit is not None:
                 return early_exit
 
-            result = {"status": "preview", **candidate, "usage": total_usage}
-            if skipped:
-                result["skip_reason"] = "confirmation_only"
+            is_ambiguous = candidate["action"] == "ambiguous"
+            if is_ambiguous:
+                result = {"status": "ambiguous_title", "title": candidate["title"], "usage": total_usage}
+            else:
+                result = {"status": "preview", **candidate, "usage": total_usage}
+                if skipped:
+                    result["skip_reason"] = "confirmation_only"
             if not apply:
                 return result
 
@@ -795,8 +799,12 @@ def _process_conversation(
                     state.update(locked=True, lock_reason=MANUAL_LOCK_REASON, last_seen_title=after["title"])
                     atomic_json(path, state)
                     return {"status": "manual_title", "title": after["title"]}
-                # 首次建立基线前，宿主异步摘要器可能刚补上普通标题；重算一次以避免首轮丢命名。
+                # 首次建立基线前，宿主异步摘要器可能刚补上普通标题；常规分支重算一次避免首轮丢命名，
+                # 若本轮已两次撞名放弃改名则不再额外重算，仅刷新返回标题并记录本轮用户指纹。
                 if not recomputed and not _is_compliant_title(after["title"]):
+                    if is_ambiguous:
+                        result["title"] = after["title"]
+                        break
                     conv = after_conv
                     before = after
                     recomputed = True
@@ -811,7 +819,7 @@ def _process_conversation(
             policy_version=POLICY_VERSION,
             confirmation_skips=state.get("confirmation_skips", 0) + skipped if skipped else 0,
         )
-        if before["title"]:
+        if not recomputed and before["title"] and after["title"] == before["title"]:
             state["last_seen_title"] = before["title"]
         if candidate["action"] == "rename" and candidate["title"] != before["title"]:
             state["pending_title"] = candidate["title"]
@@ -825,7 +833,7 @@ def _process_conversation(
             state.pop("pending_title", None)
             result["status"] = "renamed"
             result["verification"] = "conversation_service_rpc" if verified_conv.get("source") == "rpc" else "metadata_only"
-        else:
+        elif not is_ambiguous:
             result["status"] = "kept"
         state["last_fingerprint"] = after["fingerprint"]
         state["last_user_fingerprint"] = after["user_fingerprint"]
