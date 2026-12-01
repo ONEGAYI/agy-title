@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 import uuid
 
 from agy_adapter import (
@@ -60,6 +61,11 @@ EMOJI = ("🎬", "🧩", "🔎", "📝", "📅", "🎨", "⚙️", "💬")
 POLICY_VERSION = 2
 MANUAL_LOCK_REASON = "检测到外部改名"
 VALID_PROVIDERS = ("agy", "opencode", "gemini", "openai_compat")
+GITHUB_REPO = "ONEGAYI/agy-title"
+GITHUB_BRANCH = "master"
+_README_DOCS_LINK_RE = re.compile(
+    r'(!?\[[^\]]*\]\()((?:\./)?docs/[^)\s]+)(\s*(?:"[^"]*"|\'[^\']*\')?\s*\))'
+)
 
 
 def data_dir() -> Path:
@@ -935,13 +941,38 @@ def build_mcp_config_payload() -> dict:
     }
 
 
+def rewrite_readme_for_install(content: str) -> str:
+    """将安装版 README 中不随 install 复制的 docs/ 相对引用改为 GitHub 远端地址。"""
+
+    def _replace(match: re.Match[str]) -> str:
+        prefix, target, suffix = match.groups()
+        rel_path, sep, fragment = target.partition("#")
+        rel_path = rel_path.removeprefix("./")
+        quoted_path = urllib.parse.quote(rel_path, safe="/")
+        base = (
+            f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}"
+            if prefix.startswith("![")
+            else f"https://github.com/{GITHUB_REPO}/blob/{GITHUB_BRANCH}"
+        )
+        remote_url = f"{base}/{quoted_path}"
+        if sep:
+            remote_url = f"{remote_url}#{urllib.parse.quote(fragment, safe='-_.~')}"
+        return f"{prefix}{remote_url}{suffix}"
+
+    return _README_DOCS_LINK_RE.sub(_replace, content)
+
+
 def install_plugin(target_dir: Path | None = None) -> dict:
     dest = target_dir or (Path.home() / ".gemini" / "config" / "plugins" / "agy-title")
     dest.mkdir(parents=True, exist_ok=True)
-    for rel in ("plugin.json", "LICENSE", "README.md"):
+    for rel in ("plugin.json", "LICENSE"):
         src = ROOT / rel
         if src.is_file():
             shutil.copy2(src, dest / rel)
+    readme_src = ROOT / "README.md"
+    if readme_src.is_file():
+        rewritten = rewrite_readme_for_install(readme_src.read_text(encoding="utf-8"))
+        (dest / "README.md").write_text(rewritten, encoding="utf-8")
     for folder in ("assets", "prompts", "scripts", "skills"):
         src_dir = ROOT / folder
         if src_dir.is_dir():

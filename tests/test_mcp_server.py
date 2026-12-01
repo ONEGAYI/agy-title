@@ -346,6 +346,49 @@ class TestMcpServerAndPanel(unittest.TestCase):
             self.assertIn("open_settings", [t["name"] for t in lines[1]["result"]["tools"]])
             self.assertIn("AGY Title 设置", lines[2]["result"]["contents"][0]["text"])
 
+    def test_install_plugin_rewrites_docs_links_in_installed_readme(self):
+        sample = (
+            "![hero](docs/images/hero-banner.png)\n"
+            "![sub](./docs/images/sub-pic.gif \"title\")\n"
+            "[边界](docs/使用与边界.md)\n"
+            "[许可](LICENSE)\n"
+            "保留行内代码 `docs/images/hero-banner.png` 不改写。\n"
+        )
+        rewritten_sample = agy_title.rewrite_readme_for_install(sample)
+        self.assertIn(
+            "![hero](https://raw.githubusercontent.com/ONEGAYI/agy-title/master/docs/images/hero-banner.png)",
+            rewritten_sample,
+        )
+        self.assertIn(
+            '![sub](https://raw.githubusercontent.com/ONEGAYI/agy-title/master/docs/images/sub-pic.gif "title")',
+            rewritten_sample,
+        )
+        self.assertIn(
+            "[边界](https://github.com/ONEGAYI/agy-title/blob/master/docs/%E4%BD%BF%E7%94%A8%E4%B8%8E%E8%BE%B9%E7%95%8C.md)",
+            rewritten_sample,
+        )
+        self.assertIn("[许可](LICENSE)", rewritten_sample)
+        self.assertIn("`docs/images/hero-banner.png`", rewritten_sample)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plugin_target = Path(tmp) / "plugin"
+            agy_title.install_plugin(plugin_target)
+            installed_readme = (plugin_target / "README.md").read_text(encoding="utf-8")
+            source_readme = (agy_title.ROOT / "README.md").read_text(encoding="utf-8")
+
+            self.assertIn("](docs/images/hero-banner.png)", source_readme)
+            self.assertNotIn("](docs/", installed_readme)
+            self.assertNotIn("](./docs/", installed_readme)
+            self.assertIn(
+                "![agy-title 首屏横幅](https://raw.githubusercontent.com/ONEGAYI/agy-title/master/docs/images/hero-banner.png)",
+                installed_readme,
+            )
+            self.assertIn(
+                "[详细使用与数据边界](https://github.com/ONEGAYI/agy-title/blob/master/docs/%E4%BD%BF%E7%94%A8%E4%B8%8E%E8%BE%B9%E7%95%8C.md)",
+                installed_readme,
+            )
+            self.assertIn("[MIT 许可证](LICENSE)", installed_readme)
+
 
 if __name__ == "__main__":
     unittest.main()
